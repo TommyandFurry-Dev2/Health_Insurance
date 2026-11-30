@@ -96,6 +96,7 @@ nivabupa-api/
 ├── scripts/                       migrate · verify · smoke-* · replay-decresp
 ├── docs/journey-resume.md         Journey break/resume design notes
 ├── docs/iffco-tokio.md            IFFCO Tokio integration guide
+├── docs/api-logging.md            Log of every external API call, and how to search it
 ├── .env / .env.example
 ├── .gitignore
 └── package.json

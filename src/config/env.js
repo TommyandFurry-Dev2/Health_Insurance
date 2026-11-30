@@ -37,6 +37,7 @@ import {
   APP_DEFAULTS,
   DB_DEFAULTS,
   JOURNEY_DEFAULTS,
+  API_LOG_DEFAULTS as AL,
 } from './defaults.js';
 
 dotenv.config({ path: ['.env.local', '.env'] });
@@ -122,6 +123,13 @@ function requiredEnv(name) {
 // would produce a double slash that ITGI's gateway answers 404 to.
 function trimTrailingSlash(value) {
   return typeof value === 'string' ? value.replace(/\/+$/, '') : value;
+}
+
+// A positive number that is optional and has no production value to replace, so
+// it is not recorded as a fallback (unlike numberEnvOr).
+function optionalNumber(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 // 'a, b,,c' → ['a', 'b', 'c'].
@@ -1024,6 +1032,17 @@ const config = {
       || process.env.NIVABUPA_CORS_ORIGINS
       || process.env.CORS_ORIGINS
       || APP_DEFAULTS.corsOrigins,
+  },
+
+  // Records every outbound API call, masked, to rotating files — see
+  // docs/api-logging.md. On unless switched off; optional throughout.
+  apiLog: {
+    enabled: !['false', '0', 'no', 'off'].includes(String(process.env.API_LOG_ENABLED ?? '').trim().toLowerCase()),
+    dir: process.env.API_LOG_DIR || AL.dir,
+    retentionDays: optionalNumber('API_LOG_RETENTION_DAYS', AL.retentionDays),
+    maxFileMb: optionalNumber('API_LOG_MAX_FILE_MB', AL.maxFileMb),
+    maxTotalMb: optionalNumber('API_LOG_MAX_TOTAL_MB', AL.maxTotalMb),
+    maxBodyKb: optionalNumber('API_LOG_MAX_BODY_KB', AL.maxBodyKb),
   },
 
   timeouts: {

@@ -578,6 +578,18 @@ export const DB_DEFAULTS = {
   connectTimeoutMs: 10000,
 };
 
+// External API call log (docs/api-logging.md). Files, so it needs no database.
+export const API_LOG_DEFAULTS = {
+  // Relative to the project, not to the directory the process was started in.
+  dir: 'logs/api-calls',
+  retentionDays: 30,
+  // Per file, and for the whole log: past it the oldest days are removed first.
+  maxFileMb: 50,
+  maxTotalMb: 2048,
+  // Per body, after documents have been left out of it.
+  maxBodyKb: 2048,
+};
+
 export const JOURNEY_DEFAULTS = {
   // How long a broken journey stays resumable. 7 days: long enough to cover
   // a buyer who abandons at payment and comes back the following weekend,

@@ -15,6 +15,7 @@ import express from 'express';
 import helmet from 'helmet';
 
 import config from './config/env.js';
+import { apiLogContext } from './middleware/apiLogContext.js';
 import {
   createNivabupaRouter, createItgiRouter, createFgRouter, createIciciRouter, createCholaRouter,
   createGalaxyRouter, createNivabupaProbeRouter,
@@ -34,6 +35,10 @@ export function createApp() {
 
   // Security headers.
   app.use(helmet());
+
+  // Ties every outbound call to the request it is made for, in the external API
+  // call log (docs/api-logging.md). Reads the request and nothing else.
+  app.use(apiLogContext);
 
   const nivabupaRouter = createNivabupaRouter();
   app.use(nivabupaRouter);

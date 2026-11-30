@@ -2,6 +2,10 @@
 //
 // Nothing NivaBupa-specific lives here — see app.js for the middleware stack
 // and index.js for the module lifecycle.
+//
+// First, and it must stay first: it puts the external API call log's hooks in
+// place before anything that could make a call is loaded.
+import { flushApiLog, startApiLog } from './apiLogRegister.js';
 import config from './config/env.js';
 import { validateConfig } from './config/validate.js';
 import { createApp } from './app.js';
@@ -25,6 +29,9 @@ const server = app.listen(config.port, () => {
   // Never rejects — an unreachable database degrades journey persistence
   // without taking the NivaBupa pass-through endpoints down with it.
   void startNivabupa();
+
+  // Reports where the external API call log is, rather than on the first call.
+  void startApiLog();
 });
 
 server.on('error', (error) => {
@@ -58,6 +65,8 @@ const shutdown = (signal) => {
 
   server.close(() => {
     void stopNivabupa()
+      .catch(() => undefined)
+      .then(flushApiLog)
       .catch(() => undefined)
       .finally(() => {
         console.log('HTTP server closed.');
