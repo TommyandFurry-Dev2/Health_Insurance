@@ -131,6 +131,17 @@ const out = (...args) => original.log(...args);
 // ── 4. The application ──────────────────────────────────────────────────────
 
 const { default: config } = await import('../src/config/env.js');
+
+// SAFETY: refuse to run unless the app really is on this suite's mock and temp
+// folders. Config is read once, on first import, so anything that loads it
+// earlier (a --import preload) keeps the real .env and the settings above are
+// ignored. On 30 Nov 2026 that sent this suite to real GHI UAT and it rotated
+// the real GHI keys.
+if (config.galaxy.baseUrl !== MOCK || config.galaxy.keyStoreDir !== KEY_DIR || config.galaxy.payment.storeDir !== PAY_DIR) {
+  original.error('REFUSED: src/config/env.js was loaded before this suite set its test environment. Nothing was run.');
+  process.exit(2);
+}
+
 const { createApp } = await import('../src/app.js');
 const { GxCrypto } = await import('../src/helpers/galaxyCrypto.helper.js');
 const { GxKeyStore, pemBody, normalizePem } = await import('../src/services/galaxyKeyStore.service.js');
@@ -560,6 +571,19 @@ await test('switched off (503) while GX_OPS_KEY is unset', async () => {
   }
 });
 
+await test('ops/keys needs the key too, and shows fingerprints only', async () => {
+  const refused = await call('GET', '/galaxy-health/ops/keys');
+  eq([refused.status, refused.json.error.code], [401, 'UNAUTHORIZED'], 'without the key');
+  const before = received.length;
+  const r = await call('GET', '/galaxy-health/ops/keys', undefined, { 'X-Ops-Key': SECRETS.opsKey });
+  eq([r.status, r.json.data.ghi.todaysKey, r.json.data.novacred.current.privateKeyMatches], [200, true, true], 'content');
+  assert(!/BEGIN|PRIVATE/.test(r.text) && ![SECRETS.appKey, SECRETS.opsKey].some((s) => r.text.includes(s)), 'a secret in the body');
+  eq(sentSince(before).length, 0, 'requests sent');
+});
+
+// The fetches below are the day's: until now the store only had yesterday's key.
+keyStore.setGhiCurrent(ghiKeys.publicKey, new Date(Date.now() - 86400000));
+
 await test('getCurrentPubKey sends our NEW key B (bare SPKI), stores GHI\'s key, rotates ours, counts 1', async () => {
   const oldNc = keyStore.ncCurrent();
   const r = await call('POST', '/galaxy-health/ops/getCurrentPubKey', {}, { 'X-Ops-Key': SECRETS.opsKey });
@@ -580,7 +604,7 @@ await test('business calls then use GHI\'s new key', async () => {
 });
 
 await test('the 4th key fetch of the IST day → 503, nothing sent', async () => {
-  fs.writeFileSync(path.join(KEY_DIR, 'key-fetches.json'), JSON.stringify({ istDate: istDate(), count: 3 }));
+  keyStore.update((s) => { s.fetches = { istDate: istDate(), count: 3 }; });
   const before = received.length;
   const r = await call('POST', '/galaxy-health/ops/getCurrentPubKey', {}, { 'X-Ops-Key': SECRETS.opsKey });
   eq([r.status, r.json.error.code], [503, 'CONFIG_ERROR'], 'status/code');
@@ -589,7 +613,7 @@ await test('the 4th key fetch of the IST day → 503, nothing sent', async () =>
 });
 
 await test('a key fetch is never retried, even on a 503', async () => {
-  fs.writeFileSync(path.join(KEY_DIR, 'key-fetches.json'), JSON.stringify({ istDate: istDate(), count: 1 }));
+  keyStore.update((s) => { s.fetches = { istDate: istDate(), count: 1 }; });
   let hits = 0;
   onGhi('/cbosgx-sec/api/v2/getCurrentPubKey', () => { hits += 1; return { status: 503, body: {} }; });
   const r = await call('POST', '/galaxy-health/ops/getCurrentPubKey', {}, { 'X-Ops-Key': SECRETS.opsKey });
@@ -989,7 +1013,8 @@ heading('L. Logging never leaks a credential or personal data');
 
 await test('no appKey, ops key, private key, PAN, mobile or e-mail was logged', () => {
   const all = logged.join('\n');
-  const privateKeys = fs.readdirSync(KEY_DIR).filter((f) => f.endsWith('.key')).map((f) => fs.readFileSync(path.join(KEY_DIR, f), 'utf8'));
+  const privateKeys = keyStore.responseKeys();
+  assert(privateKeys.length >= 2, 'no private keys to check the log for');
   for (const [name, value] of [
     ['appKey', SECRETS.appKey], ['ops key', SECRETS.opsKey], ['payment client secret', SECRETS.payClientSecret], ['PAN', PERSON.pan], ['mobile', PERSON.mobile], ['e-mail', PERSON.email],
     ['GHI private key', ghiKeys.privateKey.split('\n')[1]],

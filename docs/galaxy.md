@@ -15,6 +15,7 @@ Every route is also served under the `/health` alias (`/health/galaxy-health/...
 | `POST /galaxy-health/{upload,download,search}Document` | utils | Bodies passed through. |
 | `POST /galaxy-health/ops/getCurrentPubKey` | getCurrentPubKey | `X-Ops-Key: <GX_OPS_KEY>`. One of GHI's 3 a day. Off (503) while `GX_OPS_KEY` is unset. |
 | `POST /galaxy-health/ops/getNextPubKey`, `/ops/rotateKeys` | — | Same guard. |
+| `GET /galaxy-health/ops/keys` | — | Same guard. Read only: key fingerprints, settings and the last fetch's outcome, to compare two machines. Sends nothing. |
 
 Envelope (unchanged from port 4002, read by the SPA's `services/health/galaxy`):
 
@@ -63,13 +64,34 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
 - GHI issues a new public key every IST day (05:00 UAT, 00:00 production). It may be fetched from 05:05 / 00:05, at most **3 times a day**. Business calls are refused (503) until today's key is in the store.
 - Every `getCurrentPubKey` also registers a **new NovaCred key with GHI**, which breaks every other key store. So: **one key store and one scheduler per GHI environment**. Never run two processes with `GX_KEY_SCHEDULER=true` against the same GHI environment, and never copy a store and then fetch from both.
 - The store is `GX_KEY_STORE_DIR` (default `./data/galaxy-keys`, git-ignored). It holds NovaCred's RSA **private** keys: keep it on disk a deploy does not overwrite, and back it up like a secret.
-- `GX_KEY_SCHEDULER=true` fetches at `GX_KEY_REFRESH_AT` (IST) each day, and at start-up when today's key is missing and that time has passed. Transient failures (timeout, network, 5xx) are retried every `GX_KEY_RETRY_MINUTES` while fetches last. The counter survives restarts.
+- Everything is in one file, `gx-keystate.json`, replaced whole on every change. The user the service runs as must be able to write the **folder**. The separate `.pem`/`.key` files of the first version are read until the state file exists, then never again, and are never written. After that, rolling back to a version before this one brings back their old keys: only do it with `GX_KEY_SCHEDULER=false`.
+- `GX_KEY_SCHEDULER=true` fetches at `GX_KEY_REFRESH_AT` (IST) each day, and at start-up when today's key is missing and that time has passed. Several processes on the same store send one fetch between them (`gx-fetch.lock`).
+
+### Which key a fetch uses ("GHI Public key steps")
+
+| | apiKey wrapped with | GHI wraps the reply with |
+|---|---|---|
+| First fetch of a day | the last key GHI returned (the static key before the first ever) | our key of the previous day (A) |
+| **Repeat** the same day | **that same key again (X), never the one just received** | A again, not the key sent in the first fetch |
+| Business calls | today's key (Y) | the key sent in the latest successful fetch (B) |
+
+Until 30 Nov 2026 a repeat used Y, and GHI refused it with `CBOS-GXSEC-401`.
+
+### When a fetch fails
+
+| What happened | Sent again by the scheduler? |
+|---|---|
+| Timeout, network failure, 5xx, or the process died while waiting | after `GX_KEY_RETRY_MINUTES`, also across restarts, while the day's 3 last |
+| GHI refused it (401), or its answer could not be used | not that day, also not after a restart, unless a setting or the key it was sent with changed. By hand: `POST /ops/getCurrentPubKey` |
+| The key store cannot be read or written | nothing was sent or counted; tried again every `GX_KEY_RETRY_MINUTES` |
+
+`config/test` shows the last outcome (`keys.lastFetch`) and whether the folder is writable (`keys.storeWritable`).
 
 ## Local and deployed ownership
 
 On 25 Nov 2026 the GHI UAT key store was copied from port 4002 (`certs/galaxy`) into this service's `data/galaxy-keys`. Port 4002 was stopped and its `GX_KEY_SCHEDULER` set to `false`. From then on, this service (on the machine that has the store) owns the GHI UAT keys.
 
-Moving ownership to the deployed server means copying `data/galaxy-keys` and the `GX_*` block there, turning the scheduler on there and off everywhere else. Do it right after a successful fetch, not around 05:05 IST.
+Moving ownership to another machine: switch the scheduler off here, `npm run galaxy:keys -- export <file>`, stop the other service, place the file there as `gx-keystate.json` in its key store folder (SFTP/SCP only: it holds private keys; owner = the service's user, mode 600), turn the scheduler on there, start it, and delete the copies. Do it right after a successful fetch, not around 05:05 IST. `npm run galaxy:keys -- status` on both machines shows whether they match.
 
 ## GHI's data dictionary
 
@@ -82,7 +104,7 @@ It is information only: nothing is refused on it.
 
 ## Tests
 
-`npm run test:galaxy` runs offline against a mock GHI gateway that speaks the real wire format (RSA-OAEP-SHA256 key wrap, AES-256-GCM with a 32-byte IV, SHA-256 checkSum). No request leaves the machine. `npm run verify` checks that the routes are registered.
+`npm run test:galaxy-keys` tests the key exchange against a simulator that enforces GHI's rules, with real separate processes. `npm run test:galaxy` refuses to run unless it is really on its own mock and temporary folders (never preload anything that loads `src/config/env.js`: on 30 Nov 2026 that sent the suite to real GHI UAT and rotated the real keys). It runs offline against a mock GHI gateway that speaks the real wire format (RSA-OAEP-SHA256 key wrap, AES-256-GCM with a 32-byte IV, SHA-256 checkSum). No request leaves the machine. `npm run verify` checks that the routes are registered.
 
 ## Open with GHI
 

@@ -195,6 +195,16 @@ export const opsGetCurrentPubKey = handle('getCurrentPubKey', () => galaxyApi.re
 export const opsGetNextPubKey = handle('getNextPubKey', () => galaxyApi.refreshNextKey());
 export const opsRotateKeys = handle('rotateKeys', async () => galaxyApi.rotateKeys());
 
+// GET /galaxy-health/ops/keys — read only, sends nothing to GHI: what a key fetch
+// here depends on, as fingerprints, to compare this machine with another.
+export function opsKeys(req, res) {
+  try {
+    return res.status(200).json({ ok: true, provider: GALAXY_PROVIDER, operation: 'keys', data: galaxyApi.keyDiagnostics() });
+  } catch (error) {
+    return respondWithError(res, error);
+  }
+}
+
 /**
  * Guard for the ops routes: the caller must send `X-Ops-Key` equal to
  * GX_OPS_KEY. Read per request, so a restart with a new .env never sees a stale

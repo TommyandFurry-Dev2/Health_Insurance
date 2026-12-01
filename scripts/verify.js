@@ -309,6 +309,7 @@ const EXPECTED_ROUTES = [
   'POST /galaxy-health/ops/getCurrentPubKey',
   'POST /galaxy-health/ops/getNextPubKey',
   'POST /galaxy-health/ops/rotateKeys',
+  'GET /galaxy-health/ops/keys',
   'POST /galaxy-health/payment/token',
   '_ALL /galaxy-health/payment/callback',
   '_ALL /galaxy-health/payment/return',

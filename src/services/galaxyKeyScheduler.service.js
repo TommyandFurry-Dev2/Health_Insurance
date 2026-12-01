@@ -1,26 +1,32 @@
 import config from '../config/env.js';
 import { GALAXY_KEY_FETCHES_PER_DAY } from '../constants/galaxy.constants.js';
-import { galaxyLog as logger } from '../helpers/galaxy.helper.js';
+import { isTransient, galaxyLog as logger } from '../helpers/galaxy.helper.js';
 import { istDate, istTime } from '../helpers/galaxyKeyDay.helper.js';
+
+export { isTransient };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The daily getCurrentPubKey job. GHI mail, 29 Oct 2026: schedule it "Non-PRD:
 // 5:05 AM onwards, PRD: 12:05 AM onwards" (IST); a GHI key is valid only on its
 // day, and the day's key must be fetched before any business call.
 //
-// Moved unchanged from the working implementation (src/providers/galaxy/
-// gxKeyScheduler.js). Started by index.js only when GX_KEY_SCHEDULER is on.
+// Started by index.js only when GX_KEY_SCHEDULER is on. It is only the clock: what
+// to do at each tick is decided from the key store (GxKeyStore.fetchPlan) while
+// holding the store's lock (GxClient.ensureTodaysKey). So several schedulers on
+// one store send ONE fetch between them, and a restart never repeats a fetch that
+// cannot succeed:
 //
-// Fetches at `at` (HH:MM, IST) every day, and at start-up when today's key is
-// missing and `at` has passed. A timeout, network failure or 5xx is retried
-// every `retryMinutes` while today's key fetches last (GALAXY_KEY_FETCHES_PER_DAY,
-// counted in the key store, so restarts cannot exceed them). Any other failure
-// would fail the same way again, so the job waits for the next day and leaves
-// the remaining fetches for a manual one after the fix.
+//   * today's key missing and `at` (HH:MM, IST) has passed → fetch
+//   * a timeout, network failure or 5xx → again after `retryMinutes`, also across
+//     restarts, while the day's fetches last (GALAXY_KEY_FETCHES_PER_DAY)
+//   * anything else GHI answered (a 401) → not again today, unless the settings or
+//     the key it was sent with change. The remaining fetches stay for a manual one
+//   * a store that cannot be read or written → nothing is sent or counted; tried
+//     again every `retryMinutes`, so it recovers once the folder is fixed
 //
-// Run it on ONE instance only: every fetch registers a new NovaCred key with
-// GHI, which breaks business calls made from any other key store. Its timer is
-// unref'd, so it never holds the process open.
+// Run it on ONE key store per GHI environment: every fetch registers a new
+// NovaCred key with GHI, which breaks business calls made from any other store.
+// Its timer is unref'd, so it never holds the process open.
 //
 // @param {import('./galaxyClient.service.js').GxClient} client
 // @returns {{ stop: () => void }}
@@ -29,6 +35,7 @@ export function startGxKeyScheduler(client, { at = config.galaxy.keyRefreshAt, r
   istTime(at); // a bad GX_KEY_REFRESH_AT fails here, at start-up
   let timer = null;
   let stopped = false;
+  let prepared = false;
 
   const wait = (ms, when) => {
     if (stopped) return;
@@ -37,45 +44,53 @@ export function startGxKeyScheduler(client, { at = config.galaxy.keyRefreshAt, r
     logger.info(`next getCurrentPubKey check: ${when}, in ${Math.round(ms / 60000)} min`);
   };
   const tomorrow = () => wait(istTime(at, new Date(), 1) - Date.now(), `tomorrow ${at} IST`);
+  const retry = () => wait(retryMinutes * 60 * 1000, 'retry');
 
   async function run() {
-    const ks = client.keyStore;
-    const now = new Date();
-    if (ks.hasGhiKeyFor(now, at)) return tomorrow();
-    const untilToday = istTime(at, now) - now;
-    if (untilToday > 0) return wait(untilToday, `today ${at} IST`);
-    if (ks.keyFetchesOn(now) >= GALAXY_KEY_FETCHES_PER_DAY) {
-      logger.error(`no GHI key for ${istDate(now)} and today's ${GALAXY_KEY_FETCHES_PER_DAY} getCurrentPubKey calls are used; business calls stay blocked until tomorrow`);
-      return tomorrow();
+    if (!prepared) {
+      await client.keyStore.prepare();
+      prepared = true;
     }
-    try {
-      await client.getCurrentPubKey();
-      logger.info(`GHI public key for ${istDate(now)} fetched`);
-      return tomorrow();
-    } catch (e) {
-      const left = GALAXY_KEY_FETCHES_PER_DAY - ks.keyFetchesOn();
-      logger.error(`scheduled getCurrentPubKey failed: ${e.message}`, { code: e.code, left });
-      if (isTransient(e)) return wait(retryMinutes * 60 * 1000, 'retry');
-      logger.error(`not retried: the same request would fail again; ${left} call(s) left today for a manual fetch after the fix`);
-      return tomorrow();
+    const today = istDate();
+    const result = await client.ensureTodaysKey({ at, retryMinutes });
+    switch (result.action) {
+      case 'fetched':
+        logger.info(`GHI public key for ${today} fetched`);
+        return tomorrow();
+      case 'present':
+        return tomorrow();
+      case 'wait':
+        return wait(result.until - Date.now(), result.why);
+      case 'exhausted':
+        logger.error(`no GHI key for ${today} and today's ${GALAXY_KEY_FETCHES_PER_DAY} getCurrentPubKey calls are used; business calls stay blocked until tomorrow`);
+        return tomorrow();
+      case 'blocked':
+        logger.error(`no GHI key for ${today}: getCurrentPubKey was refused earlier today and nothing changed since, so it is not retried; ${GALAXY_KEY_FETCHES_PER_DAY - result.used} call(s) left today for a manual fetch after the fix`, {
+          at: result.last.at, code: result.last.code, httpStatus: result.last.httpStatus, ghiStatusCode: result.last.ghiStatusCode, requestUID: result.last.requestUID,
+        });
+        return tomorrow();
+      default: { // 'failed'
+        const e = result.error;
+        const left = GALAXY_KEY_FETCHES_PER_DAY - result.used;
+        logger.error(`scheduled getCurrentPubKey failed: ${e.message}`, {
+          code: e.code, httpStatus: e.details?.httpStatus, ghiStatusCode: e.details?.ghiStatusCode, requestUID: e.details?.requestUID, left,
+        });
+        if (isTransient(e)) return retry();
+        logger.error(`not retried: the same request would fail again; ${left} call(s) left today for a manual fetch after the fix`);
+        return tomorrow();
+      }
     }
   }
 
   function tick() {
     run().catch((e) => {
-      logger.error(`key scheduler error: ${e.message}`);
-      wait(retryMinutes * 60 * 1000, 'retry');
+      if (e.details?.busy) return wait(60 * 1000, 'another process is fetching');
+      // The store itself (unreadable, or this process may not write it).
+      logger.error(`scheduled getCurrentPubKey could not run: ${e.message}`, { code: e.code, errorCode: e.details?.errorCode });
+      return retry();
     });
   }
 
   tick();
   return { stop() { stopped = true; clearTimeout(timer); } };
-}
-
-// A timeout, a network failure (galaxyHttp sets details.errorCode) or a 5xx may
-// pass on a later try; a 4xx or a bad response would not.
-export function isTransient(e) {
-  if (e?.code === 'TIMEOUT_ERROR') return true;
-  if (e?.code !== 'UPSTREAM_ERROR' || !e.details) return false;
-  return Number(e.details.status ?? e.details.httpStatus) >= 500 || 'errorCode' in e.details;
 }
