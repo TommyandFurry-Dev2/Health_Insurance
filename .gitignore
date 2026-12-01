@@ -19,6 +19,9 @@ data/nivabupa-return-targets/
 # NovaCred's RSA PRIVATE keys. Secrets and runtime state — never commit.
 data/galaxy-keys/
 
+# Buyers of open purchases and unsent policies, encrypted (MY_POLICIES_STORE_DIR).
+data/my-policies/
+
 # Galaxy Health payment orders and captures of GHI's redirect/callback
 # (GX_PAYMENT_STORE_DIR). Runtime state — never commit.
 data/galaxy-payments/

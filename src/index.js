@@ -37,6 +37,7 @@ import db from './db/index.js';
 import * as journeyService from './services/journey.service.js';
 import { checkPurchaseStoreSchema } from './services/healthPurchase.service.js';
 import { startIssueCheck, stopIssueCheck } from './services/nivabupaIssueCheck.service.js';
+import { startPolicyRetry, stopPolicyRetry } from './services/policyRecorder.service.js';
 import { missingKycVariables } from './services/nivabupaKyc.service.js';
 import { paymentGatewayUrl as itgiPaymentGatewayUrl } from './helpers/itgi.helper.js';
 
@@ -140,6 +141,7 @@ export async function startNivabupa() {
   }
   // The health purchase store (migrations 008–014): ON only with its keys set,
   // MySQL connected and the tables present. OFF changes nothing for any insurer.
+  startPolicyRetry(); // files, not MySQL: runs either way
   const purchaseStore = await checkPurchaseStoreSchema();
   if (purchaseStore.enabled) {
     console.log(`  🗂️  Purchase store: ON (key version ${purchaseStore.keyVersion}) → health_* tables`);
@@ -531,6 +533,7 @@ export async function stopNivabupa() {
     sweeper = null;
   }
   stopIssueCheck();
+  stopPolicyRetry();
   if (galaxyKeyScheduler) {
     galaxyKeyScheduler.stop();
     galaxyKeyScheduler = null;

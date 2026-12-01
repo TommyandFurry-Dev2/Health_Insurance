@@ -911,7 +911,7 @@ const config = {
       || APP_DEFAULTS.corsOrigins,
   },
 
-  // My Policies on the website. After a Niva Bupa datapush (paid, policy code)
+  // My Policies on the website, for every health insurer. After a Niva Bupa datapush (paid, policy code)
   // and once proposal status reports the policy issued, the policy is sent to
   // insuranceapi's POST /api/internal/health-policies (services/myPolicies.service.js),
   // so the customer sees it even if their browser never came back to the site.
@@ -931,6 +931,10 @@ const config = {
     issueCheckMinutes: numberEnvOr('NIVABUPA_ISSUE_CHECK_MINUTES', 30),
     issueCheckMaxAgeDays: numberEnvOr('NIVABUPA_ISSUE_CHECK_MAX_AGE_DAYS', 15),
     issueCheckBatch: numberEnvOr('NIVABUPA_ISSUE_CHECK_BATCH', 10),
+    // Every insurer (services/policyRecorder.service.js): the buyers of open
+    // purchases and policies not yet accepted, encrypted, and how often to resend.
+    storeDir: process.env.MY_POLICIES_STORE_DIR || 'data/my-policies',
+    retryMinutes: Number(process.env.MY_POLICIES_RETRY_MINUTES) || 5,
   },
 
   // Health purchase store (migrations 008–014, services/healthPurchase.service.js).

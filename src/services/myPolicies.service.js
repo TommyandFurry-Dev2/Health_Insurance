@@ -21,6 +21,7 @@
 import axios from 'axios';
 
 import config from '../config/env.js';
+import * as store from './myPoliciesStore.service.js';
 
 const SECRET_HEADER = 'X-Health-Policy-Secret';
 
@@ -158,6 +159,23 @@ export async function recordHealthPolicy(body) {
   }
 }
 
+// policyRecorder.service.js sends what is kept here again, like every other
+// insurer's. An 'issued' body waiting is never replaced by an older 'paid' one.
+function keepForRetry(body, result) {
+  try {
+    const id = store.idOf(body.insurer, body.reference);
+    const waiting = store.load(id);
+    if (waiting?.body?.stage === 'issued' && body.stage !== 'issued') return;
+    if (result.ok) {
+      if (waiting) store.remove(id);
+    } else if (result.status !== 400 && result.status !== 409) {
+      store.save({ id, insurer: body.insurer, ref: body.reference, createdAt: waiting?.createdAt || new Date().toISOString(), body });
+    }
+  } catch (error) {
+    console.warn(`⚠️  My Policies: not kept for retry: ${error.message}`);
+  }
+}
+
 /**
  * Sends without making the caller wait, and logs the outcome by reference only.
  * Returns the promise so tests can await it; callers ignore it.
@@ -172,6 +190,7 @@ export function recordInBackground(label, body) {
   return recordHealthPolicy(body).then((result) => {
     if (result.ok) console.log(`📋 My Policies (${label}): ${outline} → ${result.data?.action || 'saved'}`);
     else console.warn(`⚠️  My Policies (${label}): ${outline} not saved: ${result.status || ''} ${result.reason}`.replace(/\s+/g, ' '));
+    keepForRetry(body, result);
     return result;
   });
 }

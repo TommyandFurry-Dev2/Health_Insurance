@@ -6,7 +6,7 @@ import {
   assertConfigured, resolveProduct, callChola, policySchedule, publicUrl,
 } from './cholaApi.service.js';
 import {
-  CHOLA_PAYMENT_MODES, CHOLA_PROVIDER, CHOLA_PROPOSAL_STATUS,
+  CHOLA_API_NAMES, CHOLA_PAYMENT_MODES, CHOLA_PROVIDER, CHOLA_PROPOSAL_STATUS,
 } from '../constants/chola.constants.js';
 import {
   validationError, configError, requireFields, extractPolicy, envelope, hostOf,
@@ -14,6 +14,7 @@ import {
 import {
   buildPolicyGenerationBody, outcomeOfResponse, outcomeOfError,
 } from '../helpers/cholaPolicyGeneration.helper.js';
+import { observe } from './policyRecorder.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Chola MS PolicyGeneration — both paths, and the evidence log they share.
@@ -301,6 +302,12 @@ async function issue(input = {}, { source = 'ops', mode: requestedMode } = {}) {
     outcome.paymentUrl = publicUrl(outcome.paymentUrl);
   }
   await recordOutcome(store, proposalNo, outcome);
+  // Freecharge issues through here with no route (and so no audit row) around it.
+  void observe({
+    apiName: CHOLA_API_NAMES.POLICY_GENERATION,
+    requestPayload: { GenconProposalNumber: proposalNo },
+    responsePayload: { status: outcome.status, genconPolicyNumber: outcome.genconPolicyNumber },
+  });
   console.log(
     `[chola] PolicyGeneration (${mode}) — proposal=${proposalNo} outcome=${outcome.status} `
     + `policy=${outcome.genconPolicyNumber ?? null}`
