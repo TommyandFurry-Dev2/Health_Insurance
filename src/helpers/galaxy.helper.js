@@ -79,6 +79,14 @@ function cryptoError(message, { cause = null } = {}) {
   return galaxyError(message, { status: 500, code: 'CRYPTO_ERROR', cause });
 }
 
+// A timeout, a network failure (galaxyHttp sets details.errorCode) or a 5xx may
+// pass on a later try; a 4xx or a bad response would not.
+function isTransient(e) {
+  if (e?.code === 'TIMEOUT_ERROR') return true;
+  if (e?.code !== 'UPSTREAM_ERROR' || !e.details) return false;
+  return Number(e.details.status ?? e.details.httpStatus) >= 500 || 'errorCode' in e.details;
+}
+
 /** The caller did not send a valid X-Ops-Key. 401. */
 function unauthorizedError(message) {
   return galaxyError(message, { status: 401, code: 'UNAUTHORIZED', provider: null });
@@ -204,6 +212,7 @@ export {
   configError,
   cryptoError,
   unauthorizedError,
+  isTransient,
   getPath,
   isEmpty,
   requireFields,

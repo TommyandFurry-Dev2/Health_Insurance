@@ -2,13 +2,13 @@ import crypto from 'node:crypto';
 
 import config from '../config/env.js';
 import {
-  GALAXY_OPERATIONS, GALAXY_HEADER, GALAXY_SUCCESS_STATUS, GALAXY_KEY_FETCHES_PER_DAY, GALAXY_KEY_FETCH_OPERATIONS,
+  GALAXY_OPERATIONS, GALAXY_HEADER, GALAXY_SUCCESS_STATUS, GALAXY_KEY_FETCH_OPERATIONS,
 } from '../constants/galaxy.constants.js';
 import { GxCrypto } from '../helpers/galaxyCrypto.helper.js';
 import { istDate } from '../helpers/galaxyKeyDay.helper.js';
 import { maskPersonalData } from '../helpers/galaxyMask.helper.js';
 import { galaxyLog as logger, configError, parseError, upstreamError } from '../helpers/galaxy.helper.js';
-import { GxKeyStore, normalizePem, pemBody } from './galaxyKeyStore.service.js';
+import { GxKeyStore, keyFingerprint, normalizePem, pemBody } from './galaxyKeyStore.service.js';
 import { galaxyRequest } from './galaxyHttp.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -62,21 +62,19 @@ export class GxClient {
     });
   }
 
-  /** Our private keys GHI may have encrypted a response apiKey with: current, then previous. */
+  /** Our private keys GHI may have encrypted a response apiKey with: current, then previous, then earlier ones. */
   _responseKeys() {
-    const prev = this.keyStore.ncPrev();
-    return [this.keyStore.ncCurrent().privateKey, prev && prev.privateKey].filter(Boolean);
+    return this.keyStore.responseKeys();
   }
 
-  /** GHI allows GALAXY_KEY_FETCHES_PER_DAY getCurrentPubKey sends per IST day; counted before sending. */
-  _countKeyFetch(operation) {
-    const used = this.keyStore.keyFetchesOn();
-    if (used >= GALAXY_KEY_FETCHES_PER_DAY) {
-      throw configError(`GX ${operation}: today's ${GALAXY_KEY_FETCHES_PER_DAY} key fetches (IST ${istDate()}) are used`, {
-        details: { used },
-      });
-    }
-    this.keyStore.countKeyFetch();
+  /**
+   * A short hash of every setting a key fetch depends on. A refused fetch is
+   * repeated on its own only when this (or the key it was sent with) has changed.
+   */
+  _settingsFingerprint() {
+    const { baseUrl, channelId, appKey, userAgent, srcSystemName, srcClientId, clientIp, crypto: scheme } = this.cfg;
+    const text = JSON.stringify([baseUrl, channelId, appKey, userAgent, srcSystemName, srcClientId, clientIp, scheme]);
+    return crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
   }
 
   /**
@@ -97,14 +95,17 @@ export class GxClient {
    */
   async call({ operation, payload, ghiPublicKeyPem, ncPrivateKeys }) {
     if (!this.cfg.appKey) throw configError('GX_APP_KEY (Authorization) is not set');
-    if (!GALAXY_KEY_FETCH_OPERATIONS.has(operation) && !this.keyStore.hasGhiKeyFor(new Date(), this.cfg.keyRefreshAt)) {
+    // One snapshot for the check and the key, so a fetch that another process
+    // finishes in between cannot mix two days.
+    const keys = this.keyStore.snapshot();
+    if (!GALAXY_KEY_FETCH_OPERATIONS.has(operation) && !this.keyStore.hasGhiKeyFor(new Date(), this.cfg.keyRefreshAt, keys)) {
       throw configError(
         `GX ${operation}: GHI's public key for ${istDate()} (IST) has not been fetched yet; getCurrentPubKey must succeed first (from ${this.cfg.keyRefreshAt} IST)`,
-        { details: { lastKeyReceivedAt: this.keyStore.ghiReceivedAt() } },
+        { details: { lastKeyReceivedAt: this.keyStore.ghiReceivedAt(keys) } },
       );
     }
 
-    const ghiKey = ghiPublicKeyPem || this.keyStore.ghiCurrent();
+    const ghiKey = ghiPublicKeyPem || this.keyStore.ghiCurrent(keys);
     if (!ghiKey) {
       throw configError('No GHI public key available (set GX_GHI_STATIC_PUBLIC_KEY or fetch one)');
     }
@@ -142,7 +143,7 @@ export class GxClient {
     }
     if (res.status < 200 || res.status >= 300) {
       throw upstreamError(`GX ${operation} returned HTTP ${res.status}`, {
-        details: { httpStatus: res.status, requestUID, body: trunc(body) },
+        details: { httpStatus: res.status, ghiStatusCode: ghiStatusOf(body), requestUID, body: trunc(body) },
       });
     }
 
@@ -241,47 +242,98 @@ export class GxClient {
   // --- Public-key rotation --------------------------------------------------
 
   /**
-   * getCurrentPubKey: send our NEW public key (B) encrypted in the payload,
-   * apiKey encrypted with the LAST key GHI returned (the static key only before
-   * the first rotation, and the last key also after a missed day: GHI mail, 29
-   * Oct 2026). Store GHI's returned key as current (Y), for that day's business
-   * calls and the next getCurrentPubKey. See "GHI Public key steps". Each send
-   * counts toward GHI's 3 a day, before it is sent.
+   * getCurrentPubKey ("GHI Public key steps"): sends our NEW public key (B)
+   * encrypted in the payload, and stores the key GHI returns (Y) for that day's
+   * business calls. Holds the key store's lock, so no other process can fetch at
+   * the same time; if one is, this is refused and nothing is sent.
+   *
+   * Which key the apiKey is encrypted with is the store's rule (fetchKey): the
+   * first fetch of a day uses the last key GHI returned, a repeat on the same day
+   * uses that same key again (X) and never the one just received (note 19).
    *
    * The plaintext is the bare base64 SPKI body of B and nothing else: no JSON
    * wrapper, no quotes, no BEGIN/END lines (GHI mail, 30 Sep 2026).
    *
-   * The spec says GHI encrypts the response apiKey with B, the key we just sent,
-   * but GHI's UAT used our current key A on 28 Oct 2026. So B is tried first,
-   * then A, then our previous key; the checkSum decides. Nothing is stored
-   * unless GHI's key is a valid RSA key.
+   * The API sheet says GHI encrypts the response apiKey with B, the key we just
+   * sent; the steps document and GHI's UAT (28 Oct 2026) use A, our key of the
+   * previous day. So B is tried first, then A, then our other keys; the checkSum
+   * decides. Nothing is stored unless GHI's key is a valid RSA key.
    */
   async getCurrentPubKey() {
-    this._countKeyFetch('getCurrentPubKey');
-    const { publicKey: ncNewPub, privateKey: ncNewPriv } = this.keyStore.ncGenerateNext();
-    const out = await this.call({
-      operation: 'getCurrentPubKey',
-      payload: pemBody(ncNewPub),
-      ghiPublicKeyPem: this.keyStore.ghiCurrent(), // the last key GHI returned
-      ncPrivateKeys: [ncNewPriv, ...this._responseKeys()], // B, then A (GHI UAT used A on 28 Oct 2026)
-    });
-    this.keyStore.setGhiCurrent(rsaPublicKeyOrThrow(extractPem(out.data), 'getCurrentPubKey'));
-    this.keyStore.promoteNc();
-    return out;
+    return this.keyStore.withFetchLock(() => this._fetchCurrentKey());
   }
 
-  /** getNextPubKey: same pattern, stores GHI next key (Z). */
-  async getNextPubKey() {
-    const { publicKey: ncNextPub, privateKey: ncNextPriv } = this.keyStore.ncGenerateNext();
-    const out = await this.call({
-      operation: 'getNextPubKey',
-      payload: pemBody(ncNextPub),
-      ghiPublicKeyPem: this.keyStore.ghiCurrent(), // as getCurrentPubKey
-      ncPrivateKeys: [ncNextPriv, ...this._responseKeys()], // as getCurrentPubKey
-    });
-    this.keyStore.setGhiNext(rsaPublicKeyOrThrow(extractPem(out.data), 'getNextPubKey'));
-    return out;
+  /** Must hold the lock. */
+  async _fetchCurrentKey({ at = this.cfg.keyRefreshAt } = {}) {
+    // What would fail before anything is sent must not cost one of the 3 a day.
+    if (!this.cfg.appKey) throw configError('GX_APP_KEY (Authorization) is not set');
+    this._url('getCurrentPubKey');
+    const claim = this.keyStore.beginFetch({ at, settings: this._settingsFingerprint() });
+    logger.info('getCurrentPubKey', { attempt: claim.attempt, repeat: claim.repeat, wrappedWith: keyFingerprint(claim.wrapKey) });
+    try {
+      const out = await this.call({
+        operation: 'getCurrentPubKey',
+        payload: pemBody(claim.pair.publicKey),
+        ghiPublicKeyPem: claim.wrapKey,
+        ncPrivateKeys: claim.responseKeys,
+      });
+      this.keyStore.commitFetch(claim, rsaPublicKeyOrThrow(extractPem(out.data), 'getCurrentPubKey'));
+      return out;
+    } catch (e) {
+      // A CONFIG_ERROR here means GHI's answer could not be STORED: the fetch stays
+      // open in the store and is repeated, with the same X, after retryMinutes.
+      if (e.code !== 'CONFIG_ERROR') this.keyStore.failFetch(e);
+      throw e;
+    }
   }
+
+  /**
+   * What the scheduler calls: fetches today's key only if the store says a fetch
+   * is needed and can succeed. The plan is made again while holding the lock, so
+   * of several schedulers one fetches and the others find the key present.
+   *
+   * @returns {{ action: 'fetched'|'present'|'wait'|'exhausted'|'blocked'|'failed', ... }}
+   */
+  async ensureTodaysKey({ at = this.cfg.keyRefreshAt, retryMinutes = this.cfg.keyRetryMinutes, waitMs = 90000 } = {}) {
+    const plan = () => this.keyStore.fetchPlan({ at, retryMinutes, settings: this._settingsFingerprint() });
+    const first = plan();
+    if (first.action !== 'fetch') return first;
+    return this.keyStore.withFetchLock(async () => {
+      const now = plan();
+      if (now.action !== 'fetch') return now;
+      try {
+        await this._fetchCurrentKey({ at });
+        return { action: 'fetched' };
+      } catch (error) {
+        // The store (nothing sent, or GHI's answer not stored): the scheduler retries.
+        if (error.code === 'CONFIG_ERROR') throw error;
+        return { action: 'failed', error, used: this.keyStore.keyFetchesOn() };
+      }
+    }, { waitMs });
+  }
+
+  /** getNextPubKey: the same key rules, stores GHI's next key (Z) and the key sent for it (C). */
+  async getNextPubKey() {
+    return this.keyStore.withFetchLock(async () => {
+      const { wrapKey } = this.keyStore.fetchKey(new Date(), this.cfg.keyRefreshAt);
+      const pair = GxCrypto.generateRsaKeyPair();
+      this.keyStore.addPending(pair);
+      const out = await this.call({
+        operation: 'getNextPubKey',
+        payload: pemBody(pair.publicKey),
+        ghiPublicKeyPem: wrapKey,
+        ncPrivateKeys: [pair.privateKey, ...this._responseKeys()],
+      });
+      this.keyStore.setNext(rsaPublicKeyOrThrow(extractPem(out.data), 'getNextPubKey'), pair);
+      return out;
+    });
+  }
+}
+
+// GHI's own status code in a refused (non-2xx) body, e.g. CBOS-GXSEC-401.
+function ghiStatusOf(body) {
+  const code = body && typeof body === 'object' ? body.statusCode : undefined;
+  return code === undefined || code === null ? null : String(code).slice(0, 40);
 }
 
 // Header lookup that ignores case: axios lower-cases names, the spec writes apiKey/checkSum.

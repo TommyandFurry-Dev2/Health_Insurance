@@ -83,4 +83,7 @@ router.post('/galaxy-health/ops/getCurrentPubKey', controller.requireOpsKey, con
 router.post('/galaxy-health/ops/getNextPubKey', controller.requireOpsKey, controller.opsGetNextPubKey);
 router.post('/galaxy-health/ops/rotateKeys', controller.requireOpsKey, controller.opsRotateKeys);
 
+// Read only: fingerprints and settings to compare two machines by. Sends nothing to GHI.
+router.get('/galaxy-health/ops/keys', controller.requireOpsKey, controller.opsKeys);
+
 export default router;

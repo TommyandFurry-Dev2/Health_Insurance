@@ -462,6 +462,7 @@ function reportGalaxy(alias) {
   console.log('  PAYMENT  : POST /galaxy-health/createOrder       (also /galaxy-health/issue) → GHI payment page');
   console.log('  DOCUMENT : POST /galaxy-health/{upload,download,search}Document');
   console.log('  OPS      : POST /galaxy-health/ops/{getCurrentPubKey,getNextPubKey,rotateKeys}  X-Ops-Key');
+  console.log('             GET  /galaxy-health/ops/keys   (read only)  X-Ops-Key');
   console.log('  TOKEN    : POST /galaxy-health/payment/token        client credentials → Bearer (for GHI)');
   console.log('  CALLBACK : ALL  /galaxy-health/payment/callback     ⚠️ GHI server-to-server, Bearer token');
   console.log('  RETURN   : ALL  /galaxy-health/payment/return       ⚠️ GHI return the buyer here');
@@ -482,6 +483,7 @@ function reportGalaxy(alias) {
     console.log(`  Key store          → ${keys.keyStoreDir}`);
     console.log(`  Today's GHI key    → ${keys.todaysGhiKey ? `fetched (${keys.lastKeyReceivedAt})` : 'NOT fetched — business calls answer 503 until getCurrentPubKey succeeds'}`);
     console.log(`  Key fetches today  → ${keys.keyFetchesToday} of 3`);
+    if (keys.storeWritable !== true) console.error(`  ❌ Key store folder is not writable by this process: ${keys.storeWritable}. No key can be fetched.`);
   } catch (error) {
     console.warn(`  ⚠️  Key store unreadable: ${error.message}`);
   }
