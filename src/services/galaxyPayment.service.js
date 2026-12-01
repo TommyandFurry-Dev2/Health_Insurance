@@ -9,6 +9,8 @@ import { galaxyLog as logger, configError, galaxyError } from '../helpers/galaxy
 import { GxCrypto } from '../helpers/galaxyCrypto.helper.js';
 import * as galaxyApi from './galaxyApi.service.js';
 import { galaxyClient } from './galaxyClient.service.js';
+import { GALAXY_ORDER, GALAXY_RESULT } from './policyAdapters.js';
+import { observe } from './policyRecorder.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Galaxy Health — the payment leg after createOrder.
@@ -196,6 +198,7 @@ export async function createOrder(input = {}) {
   const result = await galaxyApi.issuePolicy(order);
   const orderId = result?.data?.orderId;
   if (orderId) {
+    void observe({ apiName: GALAXY_ORDER, requestPayload: order, responsePayload: result.data });
     try {
       saveOrder({
         orderId,
@@ -401,6 +404,7 @@ function apply(opened, { via, trusted, captureFile }) {
       paymentId: fields.paymentId, bankRefNo: fields.bankRefNo, amount: fields.amount, currency: fields.currency,
       datetime: fields.datetime, via, scheme: opened.scheme, receivedAt: event.at,
     };
+    void observe({ apiName: GALAXY_RESULT, responsePayload: { orderId: order.orderId, status } });
   }
   return saveOrder(updated);
 }

@@ -12,6 +12,8 @@ import {
 import { buildRootXml, genUid } from '../helpers/fgXml.helper.js';
 import { validateCodedFields } from '../helpers/fgCodes.helper.js';
 import { validateUnderwriting } from '../helpers/fgUnderwriting.helper.js';
+import { FG_ISSUED } from './policyAdapters.js';
+import { observe } from './policyRecorder.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Transport for Future Generali's TCS "BO" SOAP service, plus the three
@@ -427,6 +429,8 @@ async function issuePolicy(input = {}) {
     `[fg] issuance parsed — product=${productDef.product} status=${result.status} `
     + `policyNo=${result.policyNo}`
   );
+
+  void observe({ apiName: FG_ISSUED, requestPayload: input, responsePayload: result });
 
   return { data: result, request, exchange, httpStatus, clientId, product: productDef };
 }

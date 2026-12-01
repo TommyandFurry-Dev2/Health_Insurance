@@ -8,6 +8,7 @@ import * as kycRepo from '../repositories/kyc.repository.js';
 import * as paymentRepo from '../repositories/payment.repository.js';
 import * as policyRepo from '../repositories/policy.repository.js';
 import * as logRepo from '../repositories/log.repository.js';
+import { observe } from './policyRecorder.service.js';
 import {
   JOURNEY_STEPS,
   JOURNEY_STATUS,
@@ -742,6 +743,8 @@ async function recordPolicyDownload({
 // test endpoint, or a pass-through call from a caller that sends no journey
 // header). journey_id is nullable precisely so these are still recorded.
 async function recordStandaloneApiCall(entry) {
+  // My Policies, for every insurer (policyAdapters.js). Never throws, not awaited.
+  void observe(entry);
   return safeSave('recordStandaloneApiCall', async () => logRepo.recordApiTransaction(entry));
 }
 

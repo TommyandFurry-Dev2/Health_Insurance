@@ -6,7 +6,10 @@
 //   node --test --test-force-exit --experimental-test-module-mocks scripts/test-my-policies.js
 import { after, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { format } from 'node:util';
 
 // ── Fake insuranceapi ───────────────────────────────────────────────────────
@@ -26,6 +29,7 @@ after(() => server.close());
 
 process.env.MY_POLICIES_INTAKE_URL = `http://127.0.0.1:${server.address().port}/api/internal/health-policies`;
 process.env.HEALTH_POLICY_SECRET = 'test-secret';
+process.env.MY_POLICIES_STORE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'my-policies-'));
 process.env.MY_POLICIES_INTAKE_TIMEOUT_MS = '2000';
 process.env.NIVABUPA_DB_HOST = '127.0.0.1';
 process.env.NIVABUPA_DB_PORT = '1';

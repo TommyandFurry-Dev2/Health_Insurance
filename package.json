@@ -18,6 +18,8 @@
     "db:setup": "node scripts/setup-database.js",
     "verify": "node scripts/verify.js",
     "verify:live": "node --import ./src/apiLogRegister.js scripts/verify.js --live",
+    "my-policies": "node scripts/my-policies.js",
+    "test:policy-recorder": "node --test --test-force-exit scripts/test-policy-recorder.js",
     "logs:api": "node scripts/api-logs.js",
     "test:api-log": "node scripts/test-api-log.js",
     "test:my-policies": "node --test --test-force-exit --experimental-test-module-mocks scripts/test-my-policies.js",
