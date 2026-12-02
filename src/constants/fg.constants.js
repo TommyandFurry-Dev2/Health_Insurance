@@ -199,6 +199,13 @@ const PAYMENT_RESULT = {
   EMPTY: 'empty',           // nothing arrived at all
 };
 
+// The name of the FG payment return page on every frontend this backend
+// serves: the old app's route, which the new site keeps under its own health
+// base (/insurance/get-quote/health/fg-return). A payment/session
+// frontendReturnUrl must end in it (resolveFrontendReturnUrl in
+// helpers/payment.helper.js).
+const FG_RETURN_PAGE = '/fg-return';
+
 // Keys FG carry the ciphertext under, most authoritative first.
 //
 // `ResponseData` is the name v1.39 actually specifies — "Response Field Name is
@@ -595,6 +602,7 @@ export {
   CHECKSUM_FIELDS,
   PAYMENT_OPTIONS,
   PAYMENT_RESULT,
+  FG_RETURN_PAGE,
   PAYMENT_CIPHER_KEYS,
   PAYMENT_PLAINTEXT_FIELDS,
   FG_OPERATIONS,

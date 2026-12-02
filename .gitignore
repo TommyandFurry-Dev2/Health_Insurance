@@ -14,6 +14,8 @@ returnmessage*.txt
 # The frontend return page each Niva Bupa payment named, kept until its gateway
 # callback arrives (services/nivabupaReturnTarget.service.js). Runtime state.
 data/nivabupa-return-targets/
+# The same for each Future Generali payment (services/fgReturnTarget.service.js).
+data/fg-return-targets/
 
 # Galaxy Health key store (GX_KEY_STORE_DIR): GHI's daily public key and
 # NovaCred's RSA PRIVATE keys. Secrets and runtime state — never commit.

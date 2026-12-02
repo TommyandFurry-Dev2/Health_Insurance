@@ -264,7 +264,9 @@ function reportFg(alias) {
   console.log(`  Document service   → ${config.fg.pdfBaseUrl}${config.fg.paths.pdfService}`);
   console.log(`  CKYC service       → ${fgCkycFlavour()}`);
   console.log(`  Payment gateway    → ${config.fg.payment.gatewayUrl || '(FG_PAYMENT_GATEWAY_URL not set)'}`);
-  console.log(`  Frontend redirect  → ${config.frontendUrl}${config.fg.frontendReturnPath}`);
+  console.log(`  Frontend redirect  → ${config.fg.frontendUrl || config.frontendUrl}${config.fg.frontendReturnPath}`
+    + `${config.fg.frontendUrl ? '' : ' (FRONTEND_URL; set FG_FRONTEND_URL to move FG alone)'}`);
+  console.log(`    or the /fg-return page a payment names, on ${config.fg.frontendReturnOrigins.join(', ') || '(no site allowed)'}`);
 
   // Unlike ITGI, FG hold no registered return URL: this service SENDS the
   // ResponseURL on every payment form, so this variable alone decides where the

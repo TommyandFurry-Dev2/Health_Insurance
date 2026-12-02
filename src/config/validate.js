@@ -217,7 +217,9 @@ export function validateConfig({ strict = process.env.STRICT_ENV === '1' } = {})
     console.log('    CKYC service      :', fgCkycFlavour());
     console.log('    payment gateway   :', describeUrl(config.fg.payment.gatewayUrl));
     console.log('    payment ResponseURL:', config.fg.payment.returnUrl || '(FG_PAYMENT_RETURN_URL not set)');
-    console.log('    frontend redirect :', `${config.frontendUrl}${config.fg.frontendReturnPath}`);
+    console.log('    frontend redirect :', `${config.fg.frontendUrl || config.frontendUrl}${config.fg.frontendReturnPath}`,
+      config.fg.frontendUrl ? '(FG_FRONTEND_URL)' : '(FRONTEND_URL)');
+    console.log('    return page sites :', config.fg.frontendReturnOrigins.join(', ') || '(none)');
   }
   console.log('');
 

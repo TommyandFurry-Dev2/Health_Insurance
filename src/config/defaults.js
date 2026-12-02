@@ -175,9 +175,14 @@ export const FG_DEFAULTS = {
   // gateway on every payment, so an env var here could change neither.
   pathPrefix: '/future-generali',
 
-  // SPA route the payment return redirects to, appended to FRONTEND_URL. Only
-  // an opaque token travels on that URL — never a payment detail.
+  // SPA route the payment return redirects to, appended to FG_FRONTEND_URL (or
+  // FRONTEND_URL). Only an opaque token travels on that URL — never a payment detail.
   frontendReturnPath: '/fg-return',
+
+  // Where each payment's chosen return page waits for FG's callback, relative
+  // to the working directory (gitignored), and for how long it counts.
+  returnTargetDir: 'data/fg-return-targets',
+  returnTargetTtlHours: 72,
 
   // FG's documented placeholders for a partner they have issued no gateway
   // identity to ("NA" per the v1.39 parameter sheet). Protocol values, not

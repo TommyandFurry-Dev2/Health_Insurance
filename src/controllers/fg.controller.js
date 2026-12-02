@@ -7,8 +7,10 @@ import * as fgPayment from '../services/fgPayment.service.js';
 import * as fgPdf from '../services/fgPdf.service.js';
 import * as journeyService from '../services/journey.service.js';
 import * as logRepo from '../repositories/log.repository.js';
-import { FG_API_NAMES } from '../constants/fg.constants.js';
+import { FG_API_NAMES, FG_RETURN_PAGE } from '../constants/fg.constants.js';
 import { gatewayUrl } from '../helpers/fgPayment.helper.js';
+import { resolveFrontendReturnUrl } from '../helpers/payment.helper.js';
+import { rememberFgReturnTarget, findFgReturnTarget } from '../services/fgReturnTarget.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Future Generali endpoints.
@@ -382,6 +384,41 @@ export const getCkycStatus = async (req, res) => {
 
 // ── Payment ─────────────────────────────────────────────────────────────────
 
+// Where a buyer goes back to when their payment named no return page, or one
+// that is no longer allowed: FG_FRONTEND_URL (or FRONTEND_URL) + /fg-return.
+function defaultReturnBase() {
+  return `${config.fg.frontendUrl || config.frontendUrl}${config.fg.frontendReturnPath}`;
+}
+
+// Reads and removes body.frontendReturnUrl: the /fg-return page of the
+// frontend the buyer started on. Ours, not FG's, so it comes off the body
+// before the body reaches the payment form, the CheckSum or the logs. A value
+// that may not be used is logged and dropped, never refused: the payment goes
+// ahead and returns to the default page, as every payment did before.
+function takeFrontendReturnUrl(req) {
+  if (!req.body || typeof req.body !== 'object' || !Object.hasOwn(req.body, 'frontendReturnUrl')) return null;
+  const requested = req.body.frontendReturnUrl;
+  delete req.body.frontendReturnUrl;
+  const { url, reason } = resolveFrontendReturnUrl(requested, config.fg.frontendReturnOrigins, FG_RETURN_PAGE);
+  if (reason) {
+    console.warn(`⚠️ FG payment/session — frontendReturnUrl ignored (${reason}); this payment returns to ${defaultReturnBase()}.`);
+  }
+  return url;
+}
+
+// The page this payment's frontend named, if one was kept for the TID FG echo
+// back and its origin is still allowed (the list can shrink between session
+// and callback). Null means the default page.
+function frontendReturnFor(transactionId) {
+  if (!transactionId) return null;
+  const kept = findFgReturnTarget(transactionId);
+  if (!kept) return null;
+  const { url, reason } = resolveFrontendReturnUrl(kept, config.fg.frontendReturnOrigins, FG_RETURN_PAGE);
+  if (url) return url;
+  console.warn(`   ⚠️ return page kept for ${transactionId} is no longer allowed (${reason}); using the default page.`);
+  return null;
+}
+
 // POST /future-generali/payment/session
 //
 // No upstream call: FG expose no payment API, so this only assembles the form
@@ -396,11 +433,21 @@ export const getCkycStatus = async (req, res) => {
 // store, another device or a closed tab each collect the premium and leave
 // nobody able to issue. Observed on UAT 2026-08-21 on a real ₹13,886 payment.
 // The response says which case you are in, via `proposalHeldForIssuance`.
+//
+// PASS `frontendReturnUrl` too: the absolute URL of the calling site's
+// /fg-return page. It is kept against the TransactionID, and FG's callback sends
+// the buyer there (handlePaymentReturn). Without it the buyer goes to
+// FG_FRONTEND_URL (or FRONTEND_URL) + /fg-return, whichever site they paid on.
 export const createPaymentSession = async (req, res) => {
   const startedAt = Date.now();
+  const frontendReturnUrl = takeFrontendReturnUrl(req);
 
   try {
     const session = fgPayment.createSession(req.body);
+
+    const transactionId = req.body?.transactionId;
+    const returnPageKept = Boolean(frontendReturnUrl) && rememberFgReturnTarget(transactionId, frontendReturnUrl);
+    if (returnPageKept) console.log(`   ↩️  Return page for ${transactionId}: ${frontendReturnUrl}`);
 
     await audit({
       req,
@@ -416,6 +463,8 @@ export const createPaymentSession = async (req, res) => {
         paymentOption: req.body?.paymentOption,
         premiumAmount: req.body?.premiumAmount,
         proposalHeldForIssuance: session.proposalHeldForIssuance,
+        // Our own site's page, never anything of the buyer's.
+        returnPage: returnPageKept ? frontendReturnUrl : null,
       },
       responsePayload: {
         gatewayUrl: session.url,
@@ -457,9 +506,13 @@ export const createPaymentSession = async (req, res) => {
 //
 // Answered with a 303 rather than JSON because this request IS the buyer's
 // browser arriving back from the gateway.
+//
+// Sent to the /fg-return page the paying frontend named on payment/session
+// (kept against the TransactionID, which FG echo back as TID), else to
+// FG_FRONTEND_URL (or FRONTEND_URL) + /fg-return.
 export const handlePaymentReturn = async (req, res) => {
   const startedAt = Date.now();
-  const redirectBase = `${config.frontendUrl}${config.fg.frontendReturnPath}`;
+  const defaultBase = defaultReturnBase();
 
   // Logged verbatim, before anything is read out of it.
   console.log('\n========== FG Payment Callback Received ==========');
@@ -512,6 +565,7 @@ export const handlePaymentReturn = async (req, res) => {
       correlationId: parsed.wsPId || parsed.transactionId || null,
     });
 
+    const redirectBase = frontendReturnFor(parsed.transactionId) || defaultBase;
     const url = `${redirectBase}${redirectBase.includes('?') ? '&' : '?'}ref=${encodeURIComponent(token)}`;
     console.log('   Redirecting to:', `${redirectBase}?ref=…`);
     return res.redirect(303, url);
@@ -534,7 +588,10 @@ export const handlePaymentReturn = async (req, res) => {
     }));
 
     // The SPA shows "we could not read this payment result — do not pay again"
-    // for this, never "no payment received".
+    // for this, never "no payment received". Nothing was parsed, so the TID is
+    // looked for in a plaintext callback only; only used to find a kept page.
+    const plainTid = Object.entries(source).find(([key, value]) => key.toLowerCase() === 'tid' && typeof value === 'string')?.[1];
+    const redirectBase = frontendReturnFor(parsed?.transactionId || plainTid) || defaultBase;
     const url = `${redirectBase}${redirectBase.includes('?') ? '&' : '?'}error=callback`;
     return res.redirect(303, url);
   }
@@ -758,7 +815,10 @@ export const testConfig = async (req, res) => {
       // issuance legs both fail with "BancaChannel Value INVALID" until FG issue
       // the correct value for the configured vendor code.
       bancaChannelSet: Boolean(config.fg.bancaChannel),
-      frontendReturn: `${config.frontendUrl}${config.fg.frontendReturnPath}`,
+      // Where a payment that named no return page of its own sends the buyer.
+      frontendReturn: defaultReturnBase(),
+      // Sites allowed to name their own /fg-return page on payment/session.
+      frontendReturnOrigins: config.fg.frontendReturnOrigins,
     },
   });
 };

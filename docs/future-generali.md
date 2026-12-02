@@ -188,6 +188,27 @@ A callback that lands on a 404 takes `WS_P_ID` and `PGID` with it, and issuance
 is impossible without both. Startup checks the variable against the route served
 and complains when they disagree.
 
+### Where the buyer lands afterwards
+
+The callback answers with a 303 to a `/fg-return?ref=…` page of the site the
+buyer paid on:
+
+1. **The page the payment named.** `payment/session` takes `frontendReturnUrl`,
+   the absolute URL of the calling site's `/fg-return` page (the new site sends
+   `<origin>/insurance/get-quote/health/fg-return`). It must be on
+   `FG_FRONTEND_RETURN_ORIGINS` (default: the Niva Bupa list, i.e. uat-site and
+   www, plus the local Vite server on a local run) and end in `/fg-return`, with
+   no query string. It is kept on disk against the TransactionID
+   (`data/fg-return-targets`, 72 hours), which FG echo back as `TID`, so a
+   restart between payment and callback does not lose it.
+2. **Otherwise `FG_FRONTEND_URL` + `FG_FRONTEND_RETURN_PATH`**, or `FRONTEND_URL`
+   when `FG_FRONTEND_URL` is unset.
+
+On 2 Dec 2026 Generali Central's tester paid on UAT (`TP4150`) and landed on
+`insurance.tommyandfurry.com/tommyandfurryuat/#/health-insurance/fg-return`:
+the UAT server's `FRONTEND_URL` is still the old app, which no longer answers.
+`GET /future-generali/config/test` shows the default as `frontendReturn`.
+
 ### ⚠️ Revalidate every transaction — this is a security control
 
 FG's v1.39 says it plainly:
@@ -453,6 +474,7 @@ FG_BRANCH_CODE=<production>
 FG_BANCA_CHANNEL=<production, issued by FG>
 FG_PAYMENT_GATEWAY_URL=https://<fg-prod-host>/Ecom_NL/WEBAPPLN/UI/Common/WebAggPayNew.aspx
 FG_PAYMENT_RETURN_URL=https://<your-domain>/health/future-generali/payment/return
+FG_FRONTEND_URL=https://www.tommyandfurry.com/insurance/get-quote/health
 FG_RECONCILE_URL=https://gen.futuregenerali.in/quick_pay/quickpay/comservice.asmx
 FG_GCKYC_TOKEN_URL=<production>
 FG_GCKYC_BASE_URL=<production>

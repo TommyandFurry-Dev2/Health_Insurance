@@ -657,9 +657,41 @@ const config = {
       tokenSkewSeconds: numberEnvOr('FG_GCKYC_TOKEN_SKEW_SECONDS', 60),
     },
 
+    // Where FG's payment callback sends a buyer whose payment named no return
+    // page of its own (below), or one no longer allowed: this base (or, when it
+    // is unset, FRONTEND_URL) + frontendReturnPath, with only an opaque token as
+    // a query string.
+    //
+    // FG-only, like ITGI_FRONTEND_URL, so FG can move without moving the other
+    // insurers' return pages. On UAT, FRONTEND_URL is still the old app on
+    // insurance.tommyandfurry.com, which no longer answers: a buyer who paid
+    // on 2 Dec 2026 (TP4150) landed there. Set it to the new site's health
+    // base, e.g. https://uat-site.tommyandfurry.com/insurance/get-quote/health
+    frontendUrl: trimTrailingSlash(process.env.FG_FRONTEND_URL) || null,
+
     // SPA route the payment return handler 302s the buyer to, appended to
-    // FRONTEND_URL with only an opaque token as a query string.
+    // the base above (or FRONTEND_URL) with only an opaque token as a query string.
     frontendReturnPath: envOr('FG_FRONTEND_RETURN_PATH', FG.frontendReturnPath),
+
+    // Frontends allowed to name their own return page on payment/session
+    // (frontendReturnUrl, checked by resolveFrontendReturnUrl against the
+    // /fg-return page). A payment that names none, or one not on this list,
+    // returns to the default above. Falls back to the Niva Bupa list, so one
+    // allow-list covers the service; set FG_FRONTEND_RETURN_ORIGINS only to
+    // diverge from it. A local run adds the local Vite dev server, as for Niva Bupa.
+    frontendReturnOrigins: [
+      ...splitList(process.env.FG_FRONTEND_RETURN_ORIGINS
+        || process.env.NIVABUPA_FRONTEND_RETURN_ORIGINS
+        || APP_DEFAULTS.frontendReturnOrigins),
+      ...(isDevelopment || isLoopbackUrl(frontendUrl) ? splitList(APP_DEFAULTS.devFrontendReturnOrigins) : []),
+    ],
+
+    // Where the page each payment named waits for FG's callback
+    // (services/fgReturnTarget.service.js), and for how long.
+    returnTargets: {
+      dir: process.env.FG_RETURN_TARGET_DIR || FG.returnTargetDir,
+      ttlHours: FG.returnTargetTtlHours,
+    },
 
     jsonBodyLimit: envOr('FG_JSON_BODY_LIMIT', FG.jsonBodyLimit),
 
