@@ -1,0 +1,93 @@
+HEALTH BACKEND: INSTALL THE GALAXY KEY FILE. NO RESTART.          2 Dec 2026, 16:00 IST (v2)
+=====================================================================================
+For: the server administrator of healthinsurance.tommyandfurry.com (devuser@Shree, pm2 "nivabupa-api")
+Replaces: GALAXY_RESTART_STEPS_2026-12-02.txt (its restart is done; do NOT do its Part 2 again)
+
+WHERE WE ARE
+  - The restart (about 15:14 IST) went well. The server runs 3f62c6c. Every insurer answers exactly as
+    before, production ICICI included. Future Generali now returns buyers to uat-site, as intended.
+  - One step was missed: the Galaxy key file was not installed. Your log shows it:
+        [galaxy] key store moved into gx-keystate.json; the separate .pem/.key files are no longer used
+    That line means the restart found no key file and used the server's own keys of 25 Nov, which GHI no
+    longer accepts. Galaxy stays unavailable until the file is in place.
+
+NO RESTART. NO DOWNTIME. The running backend reads the key file each time it is used, so the file
+takes effect the moment it is installed. Nothing is sent to GHI.
+
+WHEN: now, and in any case before 04:50 IST on 3 Dec (the backend requests its key at 05:05 IST).
+      Missed it? Do nothing: Galaxy simply stays unavailable. Ask us for a new key file.
+
+Files you receive:
+  galaxy-preflight-v2.mjs  the check (read only, no secrets), by any channel. NOT the earlier galaxy-preflight.mjs.
+  gx-keystate-v4.json      7470 bytes, sha256 f3351395be76a544f06b9fc2bb96703c6a10d8fa5f4bcca49050943b199b71d9
+                           CONTAINS PRIVATE KEYS: SFTP/SCP only, never mail, chat or git.
+                           (If you already received it this morning, it is the same file.)
+
+  This sheet and the check are also on GitHub, Health_Insurance, branch main:
+      docs/GALAXY_KEY_INSTALL_STEPS_2026-12-02.txt     scripts/galaxy-preflight-v2.mjs
+  The key file is NOT, and never will be. To take the two files from there, in the backend folder:
+      git fetch origin && git diff --stat HEAD origin/main
+  It must list ONLY those two files (if it lists anything else, do not pull: take the files by another
+  channel and tell us). Then:
+      git pull --ff-only
+  This changes no running code and needs no restart.
+
+If any step does not show what is written: STOP there and send the output. Nothing is lost by stopping.
+Everything below runs as devuser. No sudo is needed.
+
+
+ 0. FILL IN, AND CONFIRM WHO RUNS THE BACKEND
+        cd /var/www/Yash/nivabupa-api
+        APP=$PWD
+        U=devuser
+        BK=/var/www/Yash/galaxy-backup-2026-12-02-v2
+        ps -o user= -p "$(pm2 pid nivabupa-api)"           -> must print devuser (else STOP and send it)
+
+ 1. BACK UP THE KEY FOLDER AS IT IS NOW (before anything else)
+        mkdir -m 700 "$BK"                                  (must be a new folder: stop if it says "exists")
+        cp -a data/galaxy-keys "$BK/"
+        cp -p .env "$BK/env.backup";   [ -f .env.local ] && cp -p .env.local "$BK/env.local.backup"
+        git rev-parse HEAD | tee "$BK/commit.txt"           -> 3f62c6ced1814fab03c1a242019c6ef5a7d9c2ad
+                                                               (or the newer commit that only added these two files)
+        git reflog -n 5 | tee "$BK/reflog.txt"
+
+ 2. THE KEY FILE (this is the change; it is live as soon as the "install" line has run)
+    a. Close the key folder to everyone else:
+           chmod 700 data/galaxy-keys
+    b. Upload gx-keystate-v4.json by SFTP/SCP STRAIGHT INTO
+           /var/www/Yash/nivabupa-api/data/galaxy-keys/
+       Not into your home folder: it is under /var/www. If it is already there from this morning:
+           mv ~/gx-keystate-v4.json data/galaxy-keys/
+    c. Check, install, destroy the upload:
+           sha256sum data/galaxy-keys/gx-keystate-v4.json   -> f3351395be76a544f06b9fc2bb96703c6a10d8fa5f4bcca49050943b199b71d9
+           install -m 600 data/galaxy-keys/gx-keystate-v4.json data/galaxy-keys/gx-keystate.json
+           shred -u data/galaxy-keys/gx-keystate-v4.json
+
+    This replaces data/galaxy-keys/gx-keystate.json, which the restart made from the server's old keys.
+    That one is in $BK. Leave every other file in data/galaxy-keys as it is.
+
+ 3. THE CHECK (reads only; sends nothing to GHI or any insurer)
+        node ~/galaxy-preflight-v2.mjs "$APP" "$BK" "$U"
+    or, if you pulled it from GitHub:
+        node scripts/galaxy-preflight-v2.mjs "$APP" "$BK" "$U"
+
+    It must end with READY. The lines to look for:
+        PASS  code                    HEAD 3f62c6c   (or: HEAD xxxxxxx: 3f62c6c plus files outside the application only)
+        PASS  key file: content       sha256 matches the file we sent
+        PASS  GHI key                 7d270619abad
+        PASS  our key pair            a3ef9eef3cab, private key matches true
+        PASS  no key request tonight  plan "exhausted", 3 of 3 marked used today     (before midnight)
+                                      or plan "wait...", 0 of 3                       (after midnight)
+
+ 4. SEND US the whole output of step 3. Do NOT restart, now or later tonight. We check Galaxy from
+    outside straight away, and again after 05:05 IST.
+
+
+IF WE ASK YOU TO UNDO STEP 2 (only then; no restart needed for this either)
+        install -m 600 "$BK/galaxy-keys/gx-keystate.json" data/galaxy-keys/gx-keystate.json
+
+AFTERWARDS
+    - Keep $BK (and any earlier backup folder).
+    - data/galaxy-keys/gx-keystate.json is the Galaxy key store from now on: never delete it, never put it
+      in git, include it in backups. Never run "git clean" in this folder.
+    - Never request a Galaxy key by hand. The backend fetches it by itself every day at 05:05 IST.
