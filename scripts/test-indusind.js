@@ -467,7 +467,8 @@ await test('Infinity premium: our credentials, APIM key header, product code; th
   const [sent] = sentSince(n);
   eq(sent.path, PATHS.infPremium, 'path');
   eq([sent.json.UserID, sent.json.SourceSystemID, sent.json.AuthToken], [SECRETS.userId, SECRETS.sourceSystemId, SECRETS.authToken], 'credentials are ours');
-  eq(sent.headers['subscription-key'], SECRETS.subscriptionKey, 'Subscription-Key header');
+  eq(sent.headers['ocp-apim-subscription-key'], SECRETS.subscriptionKey, 'Ocp-Apim-Subscription-Key header');
+  assert(!('subscription-key' in sent.headers), 'no CKYC-style key header on a premium call');
   eq(sent.json.Policy.ProductCode, '2824', 'ProductCode set by the route');
   for (const k of ['UserID', 'SourceSystemID', 'AuthToken']) assert(!(k in r.json.data.response), `${k} left in the answer`);
 });
@@ -604,7 +605,8 @@ await test('CKYC verified → kycToken; our UNIQUEID and ReturnURL, never the ca
   const [sent] = sentSince(n);
   eq([sent.json.ReturnURL, sent.json.PAN, sent.json.GENDER], [config.indusind.kycReturnUrl, PERSON.pan, 'F'], 'request');
   eq(sent.json.UNIQUEID, kycToken.split('.')[0], 'UNIQUEID is ours');
-  eq(sent.headers['subscription-key'], SECRETS.subscriptionKey, 'Subscription-Key header');
+  eq(sent.headers['subscription-key'], SECRETS.subscriptionKey, 'Subscription-Key header (CKYC only)');
+  assert(!('ocp-apim-subscription-key' in sent.headers), 'CKYC is sent only its own key header');
   assert(!('UserID' in sent.json) && !('AuthToken' in sent.json), 'CKYC body carries only its documented fields');
 });
 
@@ -711,7 +713,7 @@ await test('payment result while IndusInd show no policy → "confirming", unver
   assert(/^application\/xml/.test(sent.headers['content-type']), 'XML content type');
   assert(sent.raw.includes(`<ProposalNo>${infProposalNo}</ProposalNo>`), 'ProposalNo in XML');
   assert(sent.raw.includes(`<AuthToken>${SECRETS.authToken}</AuthToken>`) && sent.raw.includes(`<UserID>${SECRETS.userId}</UserID>`), 'credentials in XML');
-  eq(sent.headers['subscription-key'], SECRETS.subscriptionKey, 'key header');
+  eq(sent.headers['ocp-apim-subscription-key'], SECRETS.subscriptionKey, 'ProposalStatus: Ocp-Apim-Subscription-Key header');
 });
 
 await test('document before issuance → 409', async () => {

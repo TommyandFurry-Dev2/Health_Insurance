@@ -475,6 +475,7 @@ export function testConfig(req, res) {
     routes: `${INDUSIND_PATH_PREFIX}/*`,
     upstreamHost: host,
     subscriptionKeyHeader: config.indusind.subscriptionKeyHeader,
+    ckycSubscriptionKeyHeader: config.indusind.ckycSubscriptionKeyHeader,
     secureAuthToken: config.indusind.secureAuthToken ? 'set' : 'not set (AuthToken is sent)',
     frontendReturnPages: {
       payment: config.indusind.frontendReturnUrl ? 'set' : 'not set',

@@ -42,11 +42,11 @@ function urlFor(path) {
   return `${config.indusind.baseUrl}${path}`;
 }
 
-function apimHeaders(contentType = 'application/json') {
+function apimHeaders(contentType = 'application/json', keyHeader = config.indusind.subscriptionKeyHeader) {
   return {
     'Content-Type': contentType,
     Accept: 'application/json, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5',
-    [config.indusind.subscriptionKeyHeader]: config.indusind.subscriptionKey,
+    [keyHeader]: config.indusind.subscriptionKey,
   };
 }
 
@@ -386,7 +386,9 @@ export async function verifyCkyc(input, { uniqueId }) {
   if (problems.length) throw validationError(`CKYC request is not valid: ${problems[0]}`, { problems });
 
   const url = urlFor(INDUSIND_PATHS.ckyc);
-  const response = await indusindRequest({ opName: 'ckyc', method: 'POST', url, headers: apimHeaders(), data: request });
+  const response = await indusindRequest({
+    opName: 'ckyc', method: 'POST', url, headers: apimHeaders('application/json', config.indusind.ckycSubscriptionKeyHeader), data: request,
+  });
   const exchange = exchangeOf(response, { url, method: 'POST', request });
   if (response.status < 200 || response.status >= 300) throw Object.assign(httpFailure(response, 'CKYC'), { exchange });
   const answer = asJson(response.data, 'CKYC');

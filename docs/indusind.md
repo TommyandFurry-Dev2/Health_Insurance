@@ -97,7 +97,7 @@ All names are in `.env.example`; `npm run verify` and the boot report describe t
 |---|---|---|
 | `INDUSIND_BASE_URL` | yes | `https://api.brobotinsurance.com` (UAT). Production host: not in the kit. |
 | `INDUSIND_USER_ID`, `INDUSIND_SOURCE_SYSTEM_ID`, `INDUSIND_AUTH_TOKEN` | yes | In every body. `userID` is also on the payment URL. |
-| `INDUSIND_SUBSCRIPTION_KEY` | yes | Sent as the `Subscription-Key` header (`INDUSIND_SUBSCRIPTION_KEY_HEADER`) and the `subscription-key` URL parameter (`INDUSIND_SUBSCRIPTION_KEY_PARAM`). |
+| `INDUSIND_SUBSCRIPTION_KEY` | yes | Sent as the `Ocp-Apim-Subscription-Key` header (`INDUSIND_SUBSCRIPTION_KEY_HEADER`), as `Subscription-Key` to Verify_CKYC_Details only (`INDUSIND_CKYC_SUBSCRIPTION_KEY_HEADER`), and as the `subscription-key` URL parameter (`INDUSIND_SUBSCRIPTION_KEY_PARAM`). IndusInd's UAT gateway answers any other header name 403, like no key (checked 3 Dec 2026). |
 | `INDUSIND_SECURE_AUTH_TOKEN` | no | DownloadScheduleLink. Unset = AuthToken is sent. |
 | `INDUSIND_PAYMENT_RETURN_URL`, `INDUSIND_KYC_RETURN_URL` | for payment / CKYC | `https://<host>/health/indusind/payment/return` and `…/kyc/return`, with no query string. |
 | `INDUSIND_FRONTEND_RETURN_URL`, `INDUSIND_FRONTEND_KYC_RETURN_URL` | recommended | The website's `/indusind-return` and `/indusind-kyc-return` pages, used when a session named none. |
@@ -131,7 +131,7 @@ One pincode may have several rows (cities); `GET /indusind/pincode/:pin` returns
 
 Nothing below can be settled from the kit:
 
-1. **Credentials:** UserID, SourceSystemID, AuthToken, SecureAuthToken (is it the AuthToken?) and the APIM subscription key. Also the exact name of the subscription-key header: the kit shows `Subscription-Key` on Verify_CKYC_Details only.
+1. **Credentials (blocking):** the UAT set received on 3 Dec 2026 passes IndusInd's gateway, but both premium APIs answer "Authentication failed SourceSystemID and AuthorityToken mismatch", even for IndusInd's own sample requests, with either the AuthToken or the SecureAuthToken as `AuthToken`. IndusInd have to enable the UserID/SourceSystemID for Health Infinity 2824 and Health Gain 2888, or send the AuthToken that matches it. Also: what SecureAuthToken is for.
 2. **Production:** the host and credentials. The kit documents UAT only.
 3. **IP whitelisting:** whether APIM restricts callers by IP, and which IPs to send.
 4. **Pincode / district / city / area masters:** referred to but not supplied.

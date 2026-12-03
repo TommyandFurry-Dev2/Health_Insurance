@@ -81,7 +81,7 @@ export function productFor(value) {
 
 // Calls shared by both products.
 export const INDUSIND_PATHS = Object.freeze({
-  // Verify_CKYC_Details: POST, JSON, Subscription-Key header.
+  // Verify_CKYC_Details: POST, JSON, Subscription-Key header (every other API: Ocp-Apim-Subscription-Key).
   ckyc: '/Verify_CKYC_Details',
   // The payment page: a browser GET, never called by this service.
   payment: '/common/PaymentIntegration/PaymentIntegration',

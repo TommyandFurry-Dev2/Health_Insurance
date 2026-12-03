@@ -432,10 +432,13 @@ export const GALAXY_DEFAULTS = {
 // credential here: the kit gives the host only as a UAT example and masks every
 // credential (docs/indusind.md). These are this service's own operating values.
 export const INDUSIND_DEFAULTS = {
-  // The kit documents the APIM subscription key as a "Subscription-Key" header
-  // on Verify_CKYC_Details only. Sent on every server-to-server call under this
-  // name until IndusInd say otherwise (INDUSIND_SUBSCRIPTION_KEY_HEADER).
-  subscriptionKeyHeader: 'Subscription-Key',
+  // The APIM subscription key's header, as IndusInd's UAT gateway answered on
+  // 3 Dec 2026: the premium, proposal-status and schedule APIs take only
+  // Ocp-Apim-Subscription-Key (APIM's default; "Subscription-Key" is answered 403
+  // like no key at all), Verify_CKYC_Details only "Subscription-Key", as its
+  // document says (INDUSIND_SUBSCRIPTION_KEY_HEADER, INDUSIND_CKYC_SUBSCRIPTION_KEY_HEADER).
+  subscriptionKeyHeader: 'Ocp-Apim-Subscription-Key',
+  ckycSubscriptionKeyHeader: 'Subscription-Key',
   // The payment page takes it as a query parameter, by this name.
   subscriptionKeyParam: 'subscription-key',
   // Retries cover transport failures and 502/503/504 only, and never

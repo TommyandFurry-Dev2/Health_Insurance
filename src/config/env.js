@@ -1096,6 +1096,7 @@ const config = {
     // the payment page.
     subscriptionKey: requiredEnv('INDUSIND_SUBSCRIPTION_KEY') || null,
     subscriptionKeyHeader: envOr('INDUSIND_SUBSCRIPTION_KEY_HEADER', IN.subscriptionKeyHeader),
+    ckycSubscriptionKeyHeader: envOr('INDUSIND_CKYC_SUBSCRIPTION_KEY_HEADER', IN.ckycSubscriptionKeyHeader),
     subscriptionKeyParam: envOr('INDUSIND_SUBSCRIPTION_KEY_PARAM', IN.subscriptionKeyParam),
 
     // This service's public URLs, as IndusInd's pages must reach them:
