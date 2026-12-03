@@ -31,6 +31,7 @@ import {
   CHOLA_DEFAULTS as CH,
   CHOLA_FREECHARGE_DEFAULTS as CF,
   GALAXY_DEFAULTS as GX,
+  INDUSIND_DEFAULTS as IN,
   PROPOSAL_DEFAULTS,
   PAYMENT_DEFAULTS_VALUES,
   TIMEOUT_DEFAULTS,
@@ -1070,6 +1071,69 @@ const config = {
       || APP_DEFAULTS.corsOrigins,
   },
 
+  // ── IndusInd General (Health Infinity 2824, Health Gain 2888) ────────────
+  // docs/indusind.md. Every value IndusInd issue is required and has no
+  // default: the kit masks all of them (XXXXXX) and documents one host,
+  // https://api.brobotinsurance.com, as UAT only.
+  //   * unset   → every /indusind endpoint answers 503 naming what is missing
+  //   * UAT     → INDUSIND_BASE_URL=https://api.brobotinsurance.com + UAT values
+  //   * PROD    → the production host and values, once IndusInd issue them
+  indusind: {
+    // Which IndusInd environment INDUSIND_BASE_URL and the credentials belong
+    // to: 'uat' (default) or 'production'. Labels stored rows UAT / PROD; it
+    // changes no URL and no behaviour.
+    environment: String(process.env.INDUSIND_ENVIRONMENT || 'uat').trim().toLowerCase() === 'production' ? 'production' : 'uat',
+    baseUrl: trimTrailingSlash(requiredEnv('INDUSIND_BASE_URL')) || null,
+    // In the body of every Coverage / Premium / Proposal / ProposalStatus call,
+    // and as userID on the payment URL ("to be same as sent in proposal creation").
+    userId: requiredEnv('INDUSIND_USER_ID') || null,
+    sourceSystemId: requiredEnv('INDUSIND_SOURCE_SYSTEM_ID') || null,
+    authToken: requiredEnv('INDUSIND_AUTH_TOKEN') || null,
+    // DownloadScheduleLink's SecureAuthToken. The kit does not say whether it is
+    // the same value as AuthToken; it falls back to it when unset.
+    secureAuthToken: requiredEnv('INDUSIND_SECURE_AUTH_TOKEN') || null,
+    // The APIM subscription key: a header on server calls, a query parameter on
+    // the payment page.
+    subscriptionKey: requiredEnv('INDUSIND_SUBSCRIPTION_KEY') || null,
+    subscriptionKeyHeader: envOr('INDUSIND_SUBSCRIPTION_KEY_HEADER', IN.subscriptionKeyHeader),
+    subscriptionKeyParam: envOr('INDUSIND_SUBSCRIPTION_KEY_PARAM', IN.subscriptionKeyParam),
+
+    // This service's public URLs, as IndusInd's pages must reach them:
+    //   payment Responseurl  https://<host>/health/indusind/payment/return
+    //   CKYC ReturnURL       https://<host>/health/indusind/kyc/return
+    // No query string: IndusInd append "?Output=…" to the payment one.
+    paymentReturnUrl: requiredEnv('INDUSIND_PAYMENT_RETURN_URL') || null,
+    kycReturnUrl: requiredEnv('INDUSIND_KYC_RETURN_URL') || null,
+    // The website pages the buyer is sent on to (absolute), when the session
+    // named none: /indusind-return and /indusind-kyc-return.
+    frontendReturnUrl: requiredEnv('INDUSIND_FRONTEND_RETURN_URL') || null,
+    frontendKycReturnUrl: requiredEnv('INDUSIND_FRONTEND_KYC_RETURN_URL') || null,
+    // Origins whose return pages a session may name.
+    frontendReturnOrigins: [
+      ...splitList(process.env.INDUSIND_FRONTEND_RETURN_ORIGINS
+        || process.env.NIVABUPA_FRONTEND_RETURN_ORIGINS
+        || APP_DEFAULTS.frontendReturnOrigins),
+      ...(isDevelopment || isLoopbackUrl(frontendUrl) ? splitList(APP_DEFAULTS.devFrontendReturnOrigins) : []),
+    ],
+
+    // Pincode → StateID / DistrictID / CityID (/ AreaID). Proposal creation
+    // needs these IDs; the kit names a "Pin code Master" and "City Master" but
+    // does not contain them. A CSV IndusInd supply, converted to the columns
+    // docs/indusind.md lists. Unset = GET /indusind/pincode answers 503.
+    pincodeMasterFile: requiredEnv('INDUSIND_PINCODE_MASTER_FILE') || null,
+
+    // Hosts the policy schedule DownloadLink may point at (and subdomains).
+    documentHosts: splitList(process.env.INDUSIND_DOCUMENT_HOSTS || IN.documentHosts),
+    maxDocumentBytes: numberEnvOr('INDUSIND_MAX_DOCUMENT_BYTES', IN.maxDocumentBytes),
+
+    maxRetries: numberEnvOr('INDUSIND_MAX_RETRIES', IN.maxRetries),
+    retryBaseDelayMs: numberEnvOr('INDUSIND_RETRY_BASE_DELAY_MS', IN.retryBaseDelayMs),
+    inboundBodyLimit: envOr('INDUSIND_INBOUND_BODY_LIMIT', IN.inboundBodyLimit),
+    storeDir: envOr('INDUSIND_STORE_DIR', IN.storeDir),
+    sessionTtlHours: numberEnvOr('INDUSIND_SESSION_TTL_HOURS', IN.sessionTtlHours),
+    recheckMinSeconds: numberEnvOr('INDUSIND_RECHECK_MIN_SECONDS', IN.recheckMinSeconds),
+  },
+
   // Records every outbound API call, masked, to rotating files — see
   // docs/api-logging.md. On unless switched off; optional throughout.
   apiLog: {
@@ -1096,6 +1160,8 @@ const config = {
     chola: numberEnvOr('CHOLA_API_TIMEOUT_MS', TIMEOUT_DEFAULTS.chola),
     cholaPolicyGeneration: numberEnvOr('CHOLA_POLICY_GENERATION_TIMEOUT_MS', TIMEOUT_DEFAULTS.cholaPolicyGeneration),
     galaxy: numberEnvOr('GX_API_TIMEOUT_MS', TIMEOUT_DEFAULTS.galaxy),
+    indusind: numberEnvOr('INDUSIND_API_TIMEOUT_MS', TIMEOUT_DEFAULTS.indusind),
+    indusindDocument: numberEnvOr('INDUSIND_DOCUMENT_TIMEOUT_MS', TIMEOUT_DEFAULTS.indusindDocument),
   },
 };
 
@@ -1349,6 +1415,35 @@ export function missingGalaxyVariables() {
 // mistake worth warning about at boot.
 export function galaxyIsUnconfigured() {
   return missingGalaxyVariables().length === 4;
+}
+
+// The variables without which no IndusInd call can be made, by name.
+//
+// One definition, three readers: config/validate.js reports them at boot,
+// services/indusindApi.service.js refuses the call at request time, and
+// GET /indusind/config/test answers with them. Names only, never values.
+export function missingIndusindVariables() {
+  const missing = [];
+  if (!config.indusind.baseUrl) missing.push('INDUSIND_BASE_URL');
+  if (!config.indusind.userId) missing.push('INDUSIND_USER_ID');
+  if (!config.indusind.sourceSystemId) missing.push('INDUSIND_SOURCE_SYSTEM_ID');
+  if (!config.indusind.authToken) missing.push('INDUSIND_AUTH_TOKEN');
+  if (!config.indusind.subscriptionKey) missing.push('INDUSIND_SUBSCRIPTION_KEY');
+  return missing;
+}
+
+// True when none of them are set: a deployment never given IndusInd
+// credentials, as distinct from a partial configuration worth warning about.
+export function indusindIsUnconfigured() {
+  return missingIndusindVariables().length === 5;
+}
+
+// What the payment and KYC legs need on top, by name.
+export function missingIndusindReturnVariables() {
+  const missing = [];
+  if (!config.indusind.paymentReturnUrl) missing.push('INDUSIND_PAYMENT_RETURN_URL');
+  if (!config.indusind.kycReturnUrl) missing.push('INDUSIND_KYC_RETURN_URL');
+  return missing;
 }
 
 // Names only — never values. Consumed by config/validate.js.

@@ -112,6 +112,8 @@ Object.assign(process.env, {
   CHOLA_FREECHARGE_CHECKOUT_URL: `${MOCK}/checkout`, CHOLA_FREECHARGE_CALLBACK_URL: `${MOCK}/callback`,
   HEALTH_JOURNEY_OTP_VERIFY_URL: `${MOCK}/api/agent_check`,
   MY_POLICIES_INTAKE_URL: `${MOCK}/api/internal/health-policies`, HEALTH_POLICY_SECRET: SECRETS.policies,
+  INDUSIND_BASE_URL: `${MOCK}/indusind`, INDUSIND_USER_ID: 'IND-USER-1', INDUSIND_SOURCE_SYSTEM_ID: 'IND-SRC-1',
+  INDUSIND_AUTH_TOKEN: 'indusind-auth-token-zz', INDUSIND_SUBSCRIPTION_KEY: 'indusind-apim-key-zz',
 });
 
 // ── 3. The application, with the hooks in place ─────────────────────────────
@@ -162,6 +164,7 @@ const cholaIssuer = await import('../src/services/cholaPolicyIssuer.service.js')
 const cholaCkyc = await import('../src/services/cholaCkyc.service.js');
 const cholaFreecharge = await import('../src/services/cholaFreecharge.service.js');
 const { galaxyRequest } = await import('../src/services/galaxyHttp.service.js');
+const { indusindRequest } = await import('../src/services/indusindHttp.service.js');
 // Not in every build of this service.
 const { verifyOtpWithAgentApi } = await import('../src/services/healthJourneyOtp.service.js').catch(() => ({}));
 const myPolicies = await import('../src/services/myPolicies.service.js').catch(() => null);
@@ -730,6 +733,29 @@ await test('Galaxy Health and the OTP service', async () => {
   equal([made[1].request.body.otp, made[1].request.body.mobile], ['***REDACTED***', '##########'], 'OTP');
   equal(Object.entries(made[1].request.headers).find(([k]) => k.toLowerCase() === 'x-forwarded-for')[1], '49.36.x.x', 'the buyer\'s address');
   ok(!JSON.stringify(made).includes('galaxy-app-key-1') && !JSON.stringify(made).includes('agent-access-token-zz'), 'tokens');
+});
+
+await test('IndusInd General: named per product, the refusal read, no credential kept', async () => {
+  // The INDUSIND_* values are set with the suite's environment, so config holds them from boot.
+  const base = `${MOCK}/indusind`;
+  on('POST /indusind/smartzone-health1/api/Services/PremiumCalulationForHealth', json({
+    UserID: 'IND-USER-1', SourceSystemID: 'IND-SRC-1', AuthToken: 'indusind-auth-token-zz',
+    Premium: {}, ErrorMessages: { ErrMessages: 'Age of the insured is not within the eligible range', ErrorCode: 'E101' }, TraceID: 'E2888TRACE1',
+  }));
+  {
+    const { made, error } = await during(() => indusindRequest({
+      opName: 'premium', method: 'POST', url: `${base}/smartzone-health1/api/Services/PremiumCalulationForHealth`,
+      headers: { 'Content-Type': 'application/json', 'Subscription-Key': 'indusind-apim-key-zz' },
+      data: { UserID: 'IND-USER-1', SourceSystemID: 'IND-SRC-1', AuthToken: 'indusind-auth-token-zz', IsQuickquote: 'true', ClientDetails: { DOB: '11/10/1988', MobileNo: PERSON.mobile } },
+    }));
+    if (error) throw error;
+    equal(made.map((r) => [r.service, r.api, r.outcome]), [['indusind-general', 'gain.premium', 'FAILED']], 'record');
+    equal(made[0].error.message, 'Age of the insured is not within the eligible range', 'IndusInd\'s own words');
+    const text = JSON.stringify(made);
+    ok(!text.includes('indusind-auth-token-zz') && !text.includes('indusind-apim-key-zz'), 'AuthToken and subscription key masked');
+    ok(!text.includes('IND-USER-1') && !text.includes('IND-SRC-1'), 'UserID and SourceSystemID masked');
+    ok(!text.includes(PERSON.mobile), 'mobile masked');
+  }
 });
 
 if (myPolicies) {

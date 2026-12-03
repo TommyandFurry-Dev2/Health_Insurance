@@ -1,0 +1,153 @@
+# IndusInd General — Health Infinity (2824), Health Gain (2888)
+
+Built from IndusInd's integration kit (`IndusInd_Health_Integration.zip`, received December 2026). The kit documents IndusInd's "SmartZone" APIs behind Azure API Management on one host, `https://api.brobotinsurance.com`, which it calls UAT. **No call has been made to IndusInd yet.** The kit masks every credential (`XXXXXX`), so everything here has been tested only against a local mock that answers in the shapes of the kit's own samples (`npm run test:indusind`).
+
+| Product | Code | Plans |
+|---|---|---|
+| Health Infinity | 2824 | 84 |
+| Health Gain | 2888 | 100, 101, 102 |
+
+## Routes
+
+Every route is also served under the `/health` alias (`/health/indusind/...`).
+
+| Route | IndusInd operation | Notes |
+|---|---|---|
+| `GET /indusind/config/test` | — | Configured? Names, host, pincode master and store status only. 503 until the five required values are set. |
+| `GET /indusind/masters` | — | The kit's masters: products, plans and sums insured, relationships, occupations, states, genders, marital status, tenures. |
+| `GET /indusind/pincode/:pin` | — | StateID / DistrictID / CityID for a pincode, from `INDUSIND_PINCODE_MASTER_FILE`. 503 without the file, 404 for an unknown pincode. |
+| `POST /indusind/health-infinity/coverage` | CoverBenefitsForHealth | Infinity only. The method isn't documented; it's sent as a POST because the kit documents a request body. |
+| `POST /indusind/health-infinity/premium` | PremiumCalulationForHealthInfinity | `IsQuickquote: "true"` for a quick quote. |
+| `POST /indusind/health-gain/premium` | PremiumCalulationForHealth | Same. |
+| `POST /indusind/health-infinity/proposal` | ProposalCreationForHealth (HealthInfinityAPIService) | Creates a proposal (`ProposalNo`). **Never retried.** |
+| `POST /indusind/health-gain/proposal` | ProposalCreationForHealth (Services) | Same. |
+| `POST /indusind/ckyc` | Verify_CKYC_Details | Returns the verdict and a `kycToken`. If KYC isn't verified, it also returns IndusInd's document-upload page (`Endpoint_2_URL`). |
+| `ALL /indusind/kyc/return` | — | ⚠️ `INDUSIND_KYC_RETURN_URL`. IndusInd's document-upload page posts its result here with our `UNIQUEID`. Always answers with a 303 to the website. |
+| `GET /indusind/kyc/result/:token` | — | VERIFIED / DOCUMENTS_NEEDED / DOCUMENTS_PENDING / REJECTED. |
+| `POST /indusind/payment/session` | — | Builds IndusInd's payment page URL (a browser GET). Needs a remembered proposal and a VERIFIED `kycToken`. |
+| `ALL /indusind/payment/return` | — | ⚠️ `INDUSIND_PAYMENT_RETURN_URL` (`Responseurl`). IndusInd append `?Output=…` and send the buyer here. Always a 303. |
+| `GET /indusind/payment/result/:token` | ProposalStatusForEndorsement | What `/indusind-return` reads. It asks IndusInd for the proposal's status at most every `INDUSIND_RECHECK_MIN_SECONDS`. |
+| `GET /indusind/payment/result/:token/document` | DownloadScheduleLink → DownloadLink | The policy schedule PDF, after issuance only (409 before). |
+
+The four routes the kit documents are the quote, proposal, CKYC and schedule calls. The rest are this service's own.
+
+**Envelope** (the same one the other insurer routers use):
+- On success: `{ ok: true, provider: 'indusind', operation, data, meta: { traceId, correlationId } }`.
+- On failure: `{ ok: false, error: { code, message, provider, details } }`. The codes:
+  - 400 VALIDATION_ERROR: checked before anything is sent;
+  - 404 NOT_FOUND;
+  - 409: `KYC_NOT_VERIFIED`, `NOT_ISSUED`;
+  - 422 INDUSIND_REJECTED: IndusInd's `ErrorMessages.ErrMessages`, with `details.errorCode`;
+  - 502 UPSTREAM_ERROR / PARSE_ERROR;
+  - 503 CONFIG_ERROR: names the missing variable;
+  - 504 TIMEOUT_ERROR.
+
+Credentials:
+- The body's `UserID`, `SourceSystemID` and `AuthToken` are always this service's own; anything a caller sends there is overwritten.
+- IndusInd echo those values back in their answers, and we strip them before replying.
+
+## The customer journey
+
+1. **Quote.** Premium (and coverage for Infinity) with `IsQuickquote: "true"`. Nothing is created at IndusInd.
+2. **Proposal.** The full body: `ClientDetails`, `InsuredDetailsList`, `RiskDetails`, `NomineeDetails`, `Policy`. IndusInd answer with `Policy.ProposalNo` and `Premium.FinalPremium`; the service remembers both, and the payment amount is always this `FinalPremium`, never a value from the browser.
+   - An NSTP answer has non-empty `ErrorMessages.ReferalMessages` and still carries a ProposalNo. It is a success: the buyer sees the referral text as `data.referral`.
+3. **KYC.** `POST /indusind/ckyc` with PAN (or another ID), DOB, gender, pincode and name.
+   - The service sets `UNIQUEID` (ours, `TF…`) and `ReturnURL`; the caller can't set either.
+   - If KYC isn't verified, the buyer goes to `Endpoint_2_URL`, IndusInd's document-upload page. That page posts back to `/indusind/kyc/return`, and the website reads the outcome with its `kycToken`.
+4. **Payment.** `POST /indusind/payment/session` with `{proposalNo, kycToken, panNo?, frontendReturnUrl?}` returns `paymentUrl`. The URL carries the parameters `payment_API_Online.docx` documents:
+   - `ProposalNo`, `userID`, `ProposalAmount`, `PaymentType=1` and `Responseurl`;
+   - `CKYC`: the CKYC number, or our UNIQUEID after a document upload, with `IsDocumentUpload` set accordingly;
+   - `PanNo`, and `IsForm60` (true only with no PAN);
+   - `subscription-key`.
+5. **Return.** IndusInd send the buyer to `Responseurl?Output=Status|PolicyNumber|TransactionNumber|Optional|Gateway|ProposalNo|TxnStatus|`. The service records it and sends the buyer on (303) to `/indusind-return`, with nothing in the URL.
+6. **Result.** `/indusind-return` calls `GET /indusind/payment/result/:token`.
+   - The answer has a `status` of `pending`, `confirming`, `failed` or `issued`.
+   - A payment counts as issued **only when ProposalStatus shows a PolicyNumber**. The `Output` string comes back through the buyer's browser, so it can be forged; it's shown only as `reported`.
+7. **Policy schedule.** On first issuance the service calls DownloadScheduleLink in the background and fetches the PDF from the DownloadLink. It then stores the PDF encrypted in `health_policy_documents` and serves it at `/document`.
+   - The DownloadLink must be https on a host in `INDUSIND_DOCUMENT_HOSTS`; nothing else is fetched.
+
+### Why the website holds tokens, not ProposalNos
+
+ProposalNos are sequential (`R` + 11 digits), so they are easy to guess. The website reads every outcome with the session token it was given. IndusInd never see that token, and only its SHA-256 is stored.
+
+## Storage
+
+- **Session files** in `INDUSIND_STORE_DIR` (`data/indusind`, gitignored): one small JSON file per proposal, KYC attempt and payment session. With them, the flow works on a deployment without the purchase tables.
+  - The CKYC number and KYC person details are encrypted with `HEALTH_DATA_ENC_KEYS`. Without those keys the person details aren't kept at all.
+- **Purchase store** (migration `015_create_health_indusind_tables.sql`, on top of 008–014):
+  - `health_purchases` and the shared customer, member, payment, policy and document tables, with insurer `INDUSIND`;
+  - IndusInd's own tables: `health_indusind_proposals`, `_kyc`, `_payments`, `_policies` and `_api_logs`.
+  - It's written only when the store is enabled (`HEALTH_DATA_ENC_KEYS`, `HEALTH_DATA_HASH_KEY`, MySQL) **and** migration 015 is applied. Otherwise it is skipped with one warning, and the flow is unaffected.
+  - **015 hasn't been applied to any database.**
+- **API audit** (`api_transactions`): one row per call, credentials stripped and masked.
+  - The CKYC exchange and the KYC return are recorded as a *description* (which fields were given, the verdict), never their values, because their field names (`PERM_LINE1`, `MOB_NUM`, `id_num`, …) escape key-based masking.
+- **External API call log** (`logs/api-calls/<date>/indusind-general.ndjson`): every call, masked.
+- **My Policies:** the buyer is sent after a successful proposal (`INDUSIND_PROPOSAL_BUYER`) and the policy number on issuance (`INDUSIND_POLICY_ISSUED`), through `services/policyAdapters.js`.
+  - **The PDF in My Policies** needs `feature/health-policy-pdf` (c1c1bd8), which isn't merged. Once it is, add one FETCHER line to `policyDocument.service.js`:
+
+    ```js
+    indusind: ({ policyNumber }) => indusindApi.fetchPolicyPdf(policyNumber),
+    ```
+
+## Configuration
+
+All names are in `.env.example`; `npm run verify` and the boot report describe them without printing values.
+
+| Variable | Required | Notes |
+|---|---|---|
+| `INDUSIND_BASE_URL` | yes | `https://api.brobotinsurance.com` (UAT). Production host: not in the kit. |
+| `INDUSIND_USER_ID`, `INDUSIND_SOURCE_SYSTEM_ID`, `INDUSIND_AUTH_TOKEN` | yes | In every body. `userID` is also on the payment URL. |
+| `INDUSIND_SUBSCRIPTION_KEY` | yes | Sent as the `Subscription-Key` header (`INDUSIND_SUBSCRIPTION_KEY_HEADER`) and the `subscription-key` URL parameter (`INDUSIND_SUBSCRIPTION_KEY_PARAM`). |
+| `INDUSIND_SECURE_AUTH_TOKEN` | no | DownloadScheduleLink. Unset = AuthToken is sent. |
+| `INDUSIND_PAYMENT_RETURN_URL`, `INDUSIND_KYC_RETURN_URL` | for payment / CKYC | `https://<host>/health/indusind/payment/return` and `…/kyc/return`, with no query string. |
+| `INDUSIND_FRONTEND_RETURN_URL`, `INDUSIND_FRONTEND_KYC_RETURN_URL` | recommended | The website's `/indusind-return` and `/indusind-kyc-return` pages, used when a session named none. |
+| `INDUSIND_FRONTEND_RETURN_ORIGINS` | no | Falls back to `NIVABUPA_FRONTEND_RETURN_ORIGINS`. |
+| `INDUSIND_PINCODE_MASTER_FILE` | for proposals | See below. |
+| `INDUSIND_ENVIRONMENT` | no | `uat` (default) or `production`. Labels stored rows only. |
+| `INDUSIND_DOCUMENT_HOSTS` | no | Default `reliancegeneral.co.in` (the sample DownloadLink's host) plus the API host. |
+| `INDUSIND_STORE_DIR`, `_SESSION_TTL_HOURS`, `_RECHECK_MIN_SECONDS`, `_API_TIMEOUT_MS`, `_DOCUMENT_TIMEOUT_MS`, `_MAX_RETRIES`, `_RETRY_BASE_DELAY_MS`, `_INBOUND_BODY_LIMIT`, `_MAX_DOCUMENT_BYTES`, `_DEBUG` | no | Defaults are in `src/config/defaults.js`. |
+
+Retries cover only transport failures and 502/503/504. A proposal is never retried, because a retry could create a second one.
+
+### Pincode master (`INDUSIND_PINCODE_MASTER_FILE`)
+
+A proposal needs IndusInd's `StateID`, `DistrictID` and `CityID` (and possibly `AreaID`) in `ClientDetails.ClientAddress.CommunicationAddress`. The kit refers to a "Pin code Master" and a "City Master" but doesn't contain them; it has only the 40 states. Convert IndusInd's file to CSV with this header (case-insensitive, quoted fields allowed):
+
+```
+pincode,stateId,stateName,districtId,districtName,cityId,cityName
+400013,21,Maharashtra,321,Mumbai,238881,Mumbai
+```
+
+One pincode may have several rows (cities); `GET /indusind/pincode/:pin` returns them all. Rows without a 6-digit pincode or with a non-numeric state, district or city ID are skipped, with one warning saying how many. The file is re-read when it changes.
+
+## Tests
+
+`npm run test:indusind` runs 48 checks, offline:
+- It drives every route through the real app, against a local mock of IndusInd in the kit's sample shapes, and serves the PDF from a local https server with a certificate made for the run (it needs `openssl`; the PDF checks are skipped without it).
+- A socket block refuses every non-loopback connection, and the suite refuses to run if config was loaded before it set its environment.
+- It also checks that no credential, PAN, mobile number, e-mail or CKYC number reaches a log or the browser, and that the other insurers' routers are still mounted.
+
+## Open with IndusInd
+
+Nothing below can be settled from the kit:
+
+1. **Credentials:** UserID, SourceSystemID, AuthToken, SecureAuthToken (is it the AuthToken?) and the APIM subscription key. Also the exact name of the subscription-key header: the kit shows `Subscription-Key` on Verify_CKYC_Details only.
+2. **Production:** the host and credentials. The kit documents UAT only.
+3. **IP whitelisting:** whether APIM restricts callers by IP, and which IPs to send.
+4. **Pincode / district / city / area masters:** referred to but not supplied.
+5. **CoverBenefitsForHealth:** GET or POST, and whether `productcode`/`planId` belong in the query, the body or both.
+6. **ProposalStatus:**
+   - the full set of `ProposalStatus` / `PolicyStageStatus` / `SubReason` values, and which mean issued, declined or payment failed. Today, only a non-empty PolicyNumber counts as issued;
+   - the request content type for its XML body (sent as `application/xml`).
+7. **Payment:**
+   - whether an NSTP (referred) proposal may be paid before underwriting, as the flow does now;
+   - whether a server-to-server payment callback exists;
+   - whether the `Output` string can be verified (signature or hash).
+8. **Subscription key in the browser:** the documented payment URL carries `userID` and the subscription key as query parameters, so every buyer's browser sees them. Ask IndusInd whether a payment-only key, or a server-side session, is available.
+9. **Document-upload return:** the KYC page's post-back format (method, field names) isn't specified beyond the sample fields. The return route accepts GET and POST, form or JSON.
+10. **DownloadLink hosts:** the sample link is on `rgipartners.reliancegeneral.co.in`. Confirm the production host.
+11. **Field contradictions in the kit:**
+    - `ClientDetails.FirstName` (field catalogue) vs `ForeName` / `MidName` (JSON samples). Send both until IndusInd confirm;
+    - `Email` vs `EmailID`;
+    - the PED / medical-question fields differ between the Infinity and Gain sheets;
+    - `Branch_Code` and `ExternalSystemID` values for our channel.

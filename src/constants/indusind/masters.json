@@ -1,0 +1,1787 @@
+{
+ "source": {
+  "infinity": {
+   "file": "HealthInfinity Catalouge.xlsx",
+   "sheet": "Common Masters",
+   "sha256": "1c13260bca2b287b0e5e498415dc6ca2254d04da32493038bc508209d0a60b41"
+  },
+  "gain": {
+   "file": "HG_3.0_Catalogue.xlsx",
+   "sheet": "Large Masters",
+   "sha256": "3817171e91b97e3aff78c64ecd31fdbcfe1396b5676ba64524d49a4d48e2c21a"
+  }
+ },
+ "occupations": {
+  "infinity": [
+   {
+    "id": 6,
+    "text": "A/C DUCTMAN"
+   },
+   {
+    "id": 7,
+    "text": "Advocate / Lawyer"
+   },
+   {
+    "id": 8,
+    "text": "Businessman/Industrialist Large Scale"
+   },
+   {
+    "id": 9,
+    "text": "Businessman/Industrialist Medium Scale"
+   },
+   {
+    "id": 10,
+    "text": "Businessman/Industrialist Small Scale"
+   },
+   {
+    "id": 11,
+    "text": "Carpenter"
+   },
+   {
+    "id": 12,
+    "text": "Chartered Accountants"
+   },
+   {
+    "id": 13,
+    "text": "Clerical"
+   },
+   {
+    "id": 14,
+    "text": "Cook"
+   },
+   {
+    "id": 15,
+    "text": "ELECTRIC ARC WELDER"
+   },
+   {
+    "id": 16,
+    "text": "Executive - Middle Level"
+   },
+   {
+    "id": 17,
+    "text": "Executive - Senior Level"
+   },
+   {
+    "id": 18,
+    "text": "Executive Junior Level"
+   },
+   {
+    "id": 19,
+    "text": "Farming"
+   },
+   {
+    "id": 20,
+    "text": "Housemaid"
+   },
+   {
+    "id": 21,
+    "text": "House Wife"
+   },
+   {
+    "id": 22,
+    "text": "INDUSTRIAL WIRING ELECTRICIAN"
+   },
+   {
+    "id": 23,
+    "text": "Labourer"
+   },
+   {
+    "id": 24,
+    "text": "Mason"
+   },
+   {
+    "id": 25,
+    "text": "Not Working"
+   },
+   {
+    "id": 26,
+    "text": "Others"
+   },
+   {
+    "id": 27,
+    "text": "OXYGEN WELDER"
+   },
+   {
+    "id": 28,
+    "text": "Reinforcing Fitter"
+   },
+   {
+    "id": 29,
+    "text": "Retired"
+   },
+   {
+    "id": 30,
+    "text": "Salesperson"
+   },
+   {
+    "id": 31,
+    "text": "Self employed Professional"
+   },
+   {
+    "id": 32,
+    "text": "Service"
+   },
+   {
+    "id": 33,
+    "text": "Shop owner"
+   },
+   {
+    "id": 34,
+    "text": "Software Professional"
+   },
+   {
+    "id": 35,
+    "text": "Steel Fixer"
+   },
+   {
+    "id": 36,
+    "text": "Student"
+   },
+   {
+    "id": 37,
+    "text": "Supervisor"
+   },
+   {
+    "id": 2047,
+    "text": "Business Man Medium Scale"
+   },
+   {
+    "id": 2048,
+    "text": "BUSINESS"
+   },
+   {
+    "id": 2049,
+    "text": "Agriculturist"
+   },
+   {
+    "id": 2050,
+    "text": "Business Owner"
+   },
+   {
+    "id": 2051,
+    "text": "Doctor"
+   },
+   {
+    "id": 2052,
+    "text": "Lawyer"
+   },
+   {
+    "id": 2053,
+    "text": "Professional"
+   },
+   {
+    "id": 2054,
+    "text": "Retired/Pensioner"
+   },
+   {
+    "id": 2055,
+    "text": "Salaried"
+   },
+   {
+    "id": 2056,
+    "text": "Self Employed"
+   },
+   {
+    "id": 2842,
+    "text": "Cash Carrying Employees"
+   },
+   {
+    "id": 2843,
+    "text": "Machine Operators"
+   },
+   {
+    "id": 2844,
+    "text": "Builders"
+   },
+   {
+    "id": 2845,
+    "text": "Consulting Engineer"
+   },
+   {
+    "id": 2846,
+    "text": "Engineers engaged in workshop / floor"
+   },
+   {
+    "id": 2847,
+    "text": "Agriculture / Poultry"
+   },
+   {
+    "id": 2848,
+    "text": "Electrician"
+   },
+   {
+    "id": 2849,
+    "text": "Driver"
+   },
+   {
+    "id": 2850,
+    "text": "Salaried / service"
+   },
+   {
+    "id": 2851,
+    "text": "Teachers"
+   },
+   {
+    "id": 6007,
+    "text": "Health Worker"
+   },
+   {
+    "id": 171553,
+    "text": "Accountants"
+   },
+   {
+    "id": 171554,
+    "text": "Architects"
+   },
+   {
+    "id": 171555,
+    "text": "Consulting Engineers"
+   },
+   {
+    "id": 171556,
+    "text": "Bankers"
+   },
+   {
+    "id": 171557,
+    "text": "Persons engaged in administrative functions"
+   },
+   {
+    "id": 171558,
+    "text": "Contractors"
+   },
+   {
+    "id": 171559,
+    "text": "Engineers engaged in superintending functions only"
+   },
+   {
+    "id": 171560,
+    "text": "Veterinary Doctors"
+   },
+   {
+    "id": 171561,
+    "text": "paid drivers of motorcars and light motor vehicles"
+   },
+   {
+    "id": 171562,
+    "text": "persons engaged in occupations of similar hazard and not engaged in manual labour"
+   },
+   {
+    "id": 171563,
+    "text": "Garage and Motor Mechanics"
+   },
+   {
+    "id": 171564,
+    "text": "Drivers of trucks or lorries and other heavy vehicles"
+   },
+   {
+    "id": 171565,
+    "text": "Professional Athletics and Sportsmen"
+   },
+   {
+    "id": 171566,
+    "text": "Woodworking Machinists and persons engaged in occupations of similar hazard."
+   },
+   {
+    "id": 171567,
+    "text": "Persons Working in underground mines, explosives, magazines"
+   },
+   {
+    "id": 171568,
+    "text": "workers involved in electrical installation with high tension supply"
+   },
+   {
+    "id": 171569,
+    "text": "Jockeys"
+   },
+   {
+    "id": 171570,
+    "text": "Circus personnel"
+   },
+   {
+    "id": 171571,
+    "text": "Persons engaged in activities like racing on wheels or horseback"
+   },
+   {
+    "id": 171572,
+    "text": "big game hunting"
+   },
+   {
+    "id": 171573,
+    "text": "mountaineering"
+   },
+   {
+    "id": 171574,
+    "text": "winter sports"
+   },
+   {
+    "id": 171575,
+    "text": "skiing"
+   },
+   {
+    "id": 171576,
+    "text": "ice hockey"
+   },
+   {
+    "id": 171577,
+    "text": "ballooning"
+   },
+   {
+    "id": 171578,
+    "text": "hand gliding"
+   },
+   {
+    "id": 171579,
+    "text": "river rafting"
+   },
+   {
+    "id": 171580,
+    "text": "polo and persons engaged in occupations/activities of similar hazard"
+   },
+   {
+    "id": 171581,
+    "text": "Others Risk Group 1"
+   },
+   {
+    "id": 171582,
+    "text": "Others Risk Group 2"
+   },
+   {
+    "id": 171583,
+    "text": "Others Risk Group 3"
+   },
+   {
+    "id": 171584,
+    "text": "Self-Employed"
+   },
+   {
+    "id": 171585,
+    "text": "Drivers of lorries"
+   },
+   {
+    "id": 171586,
+    "text": "Drivers of trucks"
+   },
+   {
+    "id": 171587,
+    "text": "Sportsmen"
+   },
+   {
+    "id": 171588,
+    "text": "Paid drivers of motor cars"
+   },
+   {
+    "id": 171590,
+    "text": "Self-Employeed"
+   },
+   {
+    "id": 171591,
+    "text": "Teacher"
+   },
+   {
+    "id": 171592,
+    "text": "Delivery Agents"
+   },
+   {
+    "id": 171593,
+    "text": "Collection Agents"
+   },
+   {
+    "id": 171594,
+    "text": "Plumbers"
+   },
+   {
+    "id": 171595,
+    "text": "Security Guards (unarmed)"
+   },
+   {
+    "id": 171596,
+    "text": "Armed Forces"
+   },
+   {
+    "id": 171597,
+    "text": "Paramilitary Forces"
+   },
+   {
+    "id": 171598,
+    "text": "Coastal Guards"
+   },
+   {
+    "id": 171599,
+    "text": "Armed Police Forces"
+   },
+   {
+    "id": 171600,
+    "text": "Others Risk Group 4"
+   },
+   {
+    "id": 171601,
+    "text": "Paid drivers of private vehicles"
+   },
+   {
+    "id": 171602,
+    "text": "‘feet on street’ sales"
+   },
+   {
+    "id": 171603,
+    "text": "Supervisor involved in manufacturing with no heavy machinery"
+   },
+   {
+    "id": 171604,
+    "text": "Supervisor involved in construction with no heavy machinery"
+   },
+   {
+    "id": 171605,
+    "text": "Culinary and food preparation occupation with machinery"
+   },
+   {
+    "id": 171606,
+    "text": "Drivers of light commercial vehicles such as Car, Motorbike, Scooter"
+   },
+   {
+    "id": 171607,
+    "text": "Onsite Engineers (mechanical, electrical, civil, aeronautical, textile"
+   },
+   {
+    "id": 171608,
+    "text": "Workers involved in agriculture and live stock"
+   },
+   {
+    "id": 171609,
+    "text": "Worker involved in wildlife, forestry & fisheries"
+   },
+   {
+    "id": 171610,
+    "text": "Drivers of heavy vehicles (e.g. JCB, road roller, lorries, route bus driver etc.)"
+   },
+   {
+    "id": 171611,
+    "text": "Involved in strenuous transportation related work"
+   },
+   {
+    "id": 171612,
+    "text": "Drivers of non commercial vehicles such as ( domestic drivers)"
+   },
+   {
+    "id": 171613,
+    "text": "Ground staff of airlines, railways or shipping"
+   },
+   {
+    "id": 171614,
+    "text": "Private Security Personnel - Unarmed"
+   },
+   {
+    "id": 171615,
+    "text": "Politician"
+   },
+   {
+    "id": 171616,
+    "text": "Supervisors involved in work in underground mining, tunneling"
+   },
+   {
+    "id": 171617,
+    "text": "Supervisor involved in work in manufacturing, construction"
+   },
+   {
+    "id": 171618,
+    "text": "Supervisors involved in work in dealing with heavy machines"
+   },
+   {
+    "id": 171619,
+    "text": "Workers involved in mining"
+   },
+   {
+    "id": 171620,
+    "text": "Workers involved in construction"
+   },
+   {
+    "id": 171621,
+    "text": "Workers involved in mineral processing, any manifacturing work"
+   },
+   {
+    "id": 171622,
+    "text": "Workers invloved in plant operation work in chemical plants"
+   },
+   {
+    "id": 171623,
+    "text": "Workers invloved in plant operation work in rubber & textile plants"
+   },
+   {
+    "id": 171624,
+    "text": "Technicians working in low electrical voltage and related occupation"
+   },
+   {
+    "id": 171625,
+    "text": "Technicians working in high electrical voltage and related occupation"
+   },
+   {
+    "id": 171626,
+    "text": "Adventure sports, Instructor or ralated occupation"
+   },
+   {
+    "id": 171627,
+    "text": "Acrobats & professional sportsmen"
+   },
+   {
+    "id": 171628,
+    "text": "Aviation, Railways related workers"
+   },
+   {
+    "id": 171629,
+    "text": "Shipping crew & related workers"
+   },
+   {
+    "id": 171630,
+    "text": "Oil rig workers"
+   },
+   {
+    "id": 171631,
+    "text": "Workers exposed to radiation, poisonous, inflammable and toxic chemicals"
+   },
+   {
+    "id": 171632,
+    "text": "Chef"
+   },
+   {
+    "id": 171633,
+    "text": "Supervisor in office work"
+   },
+   {
+    "id": 171634,
+    "text": "Drivers for goods carring vehicles"
+   },
+   {
+    "id": 171635,
+    "text": "Drivers for Public carrying vehicles (Gov. transport e.g, City Bus, Metro, Railway)"
+   },
+   {
+    "id": 171636,
+    "text": "Aerial photography"
+   },
+   {
+    "id": 171637,
+    "text": "Fire Brigade"
+   },
+   {
+    "id": 171638,
+    "text": "Fire Brigade-Very Special Duties"
+   },
+   {
+    "id": 171639,
+    "text": "Fireman"
+   },
+   {
+    "id": 171640,
+    "text": "Fisherman - Deep Sea"
+   },
+   {
+    "id": 171641,
+    "text": "Fisherman - Inshore"
+   },
+   {
+    "id": 171642,
+    "text": "Pilot (Airlines)"
+   },
+   {
+    "id": 171643,
+    "text": "Pilot (Private Jet, Helicopter)"
+   },
+   {
+    "id": 171644,
+    "text": "Employees of the company- Contractual"
+   },
+   {
+    "id": 171645,
+    "text": "Employees of the company- On Roll"
+   },
+   {
+    "id": 171646,
+    "text": "Employees of the company- On Roll and Contractual"
+   },
+   {
+    "id": 171647,
+    "text": "Office Executives"
+   },
+   {
+    "id": 171648,
+    "text": "Armed Force"
+   },
+   {
+    "id": 171653,
+    "text": "Onsite Construction Workers"
+   },
+   {
+    "id": 171655,
+    "text": "Pentioner/Retired (Armed Forces)"
+   },
+   {
+    "id": 171656,
+    "text": "Pentioner/Retired (excluding armed )"
+   },
+   {
+    "id": 171657,
+    "text": "Photographers"
+   },
+   {
+    "id": 171659,
+    "text": "Reporters"
+   },
+   {
+    "id": 171661,
+    "text": "NA"
+   }
+  ],
+  "gain": [
+   {
+    "id": 6,
+    "text": "A/C DUCTMAN"
+   },
+   {
+    "id": 7,
+    "text": "Advocate / Lawyer"
+   },
+   {
+    "id": 8,
+    "text": "Businessman/Industrialist Large Scale"
+   },
+   {
+    "id": 9,
+    "text": "Businessman/Industrialist Medium Scale"
+   },
+   {
+    "id": 10,
+    "text": "Businessman/Industrialist Small Scale"
+   },
+   {
+    "id": 11,
+    "text": "Carpenter"
+   },
+   {
+    "id": 12,
+    "text": "Chartered Accountants"
+   },
+   {
+    "id": 13,
+    "text": "Clerical"
+   },
+   {
+    "id": 14,
+    "text": "Cook"
+   },
+   {
+    "id": 15,
+    "text": "ELECTRIC ARC WELDER"
+   },
+   {
+    "id": 16,
+    "text": "Executive - Middle Level"
+   },
+   {
+    "id": 17,
+    "text": "Executive - Senior Level"
+   },
+   {
+    "id": 18,
+    "text": "Executive Junior Level"
+   },
+   {
+    "id": 19,
+    "text": "Farming"
+   },
+   {
+    "id": 20,
+    "text": "Housemaid"
+   },
+   {
+    "id": 21,
+    "text": "House Wife"
+   },
+   {
+    "id": 22,
+    "text": "INDUSTRIAL WIRING ELECTRICIAN"
+   },
+   {
+    "id": 23,
+    "text": "Labourer"
+   },
+   {
+    "id": 24,
+    "text": "Mason"
+   },
+   {
+    "id": 25,
+    "text": "Not Working"
+   },
+   {
+    "id": 26,
+    "text": "Others"
+   },
+   {
+    "id": 27,
+    "text": "OXYGEN WELDER"
+   },
+   {
+    "id": 28,
+    "text": "Reinforcing Fitter"
+   },
+   {
+    "id": 29,
+    "text": "Retired"
+   },
+   {
+    "id": 30,
+    "text": "Salesperson"
+   },
+   {
+    "id": 31,
+    "text": "Self employed Professional"
+   },
+   {
+    "id": 32,
+    "text": "Service"
+   },
+   {
+    "id": 33,
+    "text": "Shop owner"
+   },
+   {
+    "id": 34,
+    "text": "Software Professional"
+   },
+   {
+    "id": 35,
+    "text": "Steel Fixer"
+   },
+   {
+    "id": 36,
+    "text": "Student"
+   },
+   {
+    "id": 37,
+    "text": "Supervisor"
+   },
+   {
+    "id": 2047,
+    "text": "Business Man Medium Scale"
+   },
+   {
+    "id": 2048,
+    "text": "BUSINESS"
+   },
+   {
+    "id": 2049,
+    "text": "Agriculturist"
+   },
+   {
+    "id": 2050,
+    "text": "Business Owner"
+   },
+   {
+    "id": 2051,
+    "text": "Doctor"
+   },
+   {
+    "id": 2052,
+    "text": "Lawyer"
+   },
+   {
+    "id": 2053,
+    "text": "Professional"
+   },
+   {
+    "id": 2054,
+    "text": "Retired/Pensioner"
+   },
+   {
+    "id": 2055,
+    "text": "Salaried"
+   },
+   {
+    "id": 2056,
+    "text": "Self Employed"
+   },
+   {
+    "id": 2842,
+    "text": "Cash Carrying Employees"
+   },
+   {
+    "id": 2843,
+    "text": "Machine Operators"
+   },
+   {
+    "id": 2844,
+    "text": "Builders"
+   },
+   {
+    "id": 2845,
+    "text": "Consulting Engineer"
+   },
+   {
+    "id": 2846,
+    "text": "Engineers engaged in workshop / floor"
+   },
+   {
+    "id": 2847,
+    "text": "Agriculture / Poultry"
+   },
+   {
+    "id": 2848,
+    "text": "Electrician"
+   },
+   {
+    "id": 2849,
+    "text": "Driver"
+   },
+   {
+    "id": 2850,
+    "text": "Salaried / service"
+   },
+   {
+    "id": 2851,
+    "text": "Teachers"
+   },
+   {
+    "id": 6007,
+    "text": "Health Worker"
+   },
+   {
+    "id": 171553,
+    "text": "Accountants"
+   },
+   {
+    "id": 171554,
+    "text": "Architects"
+   },
+   {
+    "id": 171555,
+    "text": "Consulting Engineers"
+   },
+   {
+    "id": 171556,
+    "text": "Bankers"
+   },
+   {
+    "id": 171557,
+    "text": "Persons engaged in administrative functions"
+   },
+   {
+    "id": 171558,
+    "text": "Contractors"
+   },
+   {
+    "id": 171559,
+    "text": "Engineers engaged in superintending functions only"
+   },
+   {
+    "id": 171560,
+    "text": "Veterinary Doctors"
+   },
+   {
+    "id": 171561,
+    "text": "paid drivers of motorcars and light motor vehicles"
+   },
+   {
+    "id": 171562,
+    "text": "persons engaged in occupations of similar hazard and not engaged in manual labour"
+   },
+   {
+    "id": 171563,
+    "text": "Garage and Motor Mechanics"
+   },
+   {
+    "id": 171564,
+    "text": "Drivers of trucks or lorries and other heavy vehicles"
+   },
+   {
+    "id": 171565,
+    "text": "Professional Athletics and Sportsmen"
+   },
+   {
+    "id": 171566,
+    "text": "Woodworking Machinists and persons engaged in occupations of similar hazard."
+   },
+   {
+    "id": 171567,
+    "text": "Persons Working in underground mines, explosives, magazines"
+   },
+   {
+    "id": 171568,
+    "text": "workers involved in electrical installation with high tension supply"
+   },
+   {
+    "id": 171569,
+    "text": "Jockeys"
+   },
+   {
+    "id": 171570,
+    "text": "Circus personnel"
+   },
+   {
+    "id": 171571,
+    "text": "Persons engaged in activities like racing on wheels or horseback"
+   },
+   {
+    "id": 171572,
+    "text": "big game hunting"
+   },
+   {
+    "id": 171573,
+    "text": "mountaineering"
+   },
+   {
+    "id": 171574,
+    "text": "winter sports"
+   },
+   {
+    "id": 171575,
+    "text": "skiing"
+   },
+   {
+    "id": 171576,
+    "text": "ice hockey"
+   },
+   {
+    "id": 171577,
+    "text": "ballooning"
+   },
+   {
+    "id": 171578,
+    "text": "hand gliding"
+   },
+   {
+    "id": 171579,
+    "text": "river rafting"
+   },
+   {
+    "id": 171580,
+    "text": "polo and persons engaged in occupations/activities of similar hazard"
+   },
+   {
+    "id": 171581,
+    "text": "Others Risk Group 1"
+   },
+   {
+    "id": 171582,
+    "text": "Others Risk Group 2"
+   },
+   {
+    "id": 171583,
+    "text": "Others Risk Group 3"
+   },
+   {
+    "id": 171584,
+    "text": "Self-Employed"
+   },
+   {
+    "id": 171585,
+    "text": "Drivers of lorries"
+   },
+   {
+    "id": 171586,
+    "text": "Drivers of trucks"
+   },
+   {
+    "id": 171587,
+    "text": "Sportsmen"
+   },
+   {
+    "id": 171588,
+    "text": "Paid drivers of motor cars"
+   },
+   {
+    "id": 171590,
+    "text": "Self-Employeed"
+   },
+   {
+    "id": 171591,
+    "text": "Teacher"
+   },
+   {
+    "id": 171592,
+    "text": "Delivery Agents"
+   },
+   {
+    "id": 171593,
+    "text": "Collection Agents"
+   },
+   {
+    "id": 171594,
+    "text": "Plumbers"
+   },
+   {
+    "id": 171595,
+    "text": "Security Guards (unarmed)"
+   },
+   {
+    "id": 171596,
+    "text": "Armed Forces"
+   },
+   {
+    "id": 171597,
+    "text": "Paramilitary Forces"
+   },
+   {
+    "id": 171598,
+    "text": "Coastal Guards"
+   },
+   {
+    "id": 171599,
+    "text": "Armed Police Forces"
+   },
+   {
+    "id": 171600,
+    "text": "Others Risk Group 4"
+   },
+   {
+    "id": 171601,
+    "text": "Paid drivers of private vehicles"
+   },
+   {
+    "id": 171602,
+    "text": "‘feet on street’ sales"
+   },
+   {
+    "id": 171603,
+    "text": "Supervisor involved in manufacturing with no heavy machinery"
+   },
+   {
+    "id": 171604,
+    "text": "Supervisor involved in construction with no heavy machinery"
+   },
+   {
+    "id": 171605,
+    "text": "Culinary and food preparation occupation with machinery"
+   },
+   {
+    "id": 171606,
+    "text": "Drivers of light commercial vehicles such as Car, Motorbike, Scooter"
+   },
+   {
+    "id": 171607,
+    "text": "Onsite Engineers (mechanical, electrical, civil, aeronautical, textile"
+   },
+   {
+    "id": 171608,
+    "text": "Workers involved in agriculture and live stock"
+   },
+   {
+    "id": 171609,
+    "text": "Worker involved in wildlife, forestry & fisheries"
+   },
+   {
+    "id": 171610,
+    "text": "Drivers of heavy vehicles (e.g. JCB, road roller, lorries, route bus driver etc.)"
+   },
+   {
+    "id": 171611,
+    "text": "Involved in strenuous transportation related work"
+   },
+   {
+    "id": 171612,
+    "text": "Drivers of non commercial vehicles such as ( domestic drivers)"
+   },
+   {
+    "id": 171613,
+    "text": "Ground staff of airlines, railways or shipping"
+   },
+   {
+    "id": 171614,
+    "text": "Private Security Personnel - Unarmed"
+   },
+   {
+    "id": 171615,
+    "text": "Politician"
+   },
+   {
+    "id": 171616,
+    "text": "Supervisors involved in work in underground mining, tunneling"
+   },
+   {
+    "id": 171617,
+    "text": "Supervisor involved in work in manufacturing, construction"
+   },
+   {
+    "id": 171618,
+    "text": "Supervisors involved in work in dealing with heavy machines"
+   },
+   {
+    "id": 171619,
+    "text": "Workers involved in mining"
+   },
+   {
+    "id": 171620,
+    "text": "Workers involved in construction"
+   },
+   {
+    "id": 171621,
+    "text": "Workers involved in mineral processing, any manifacturing work"
+   },
+   {
+    "id": 171622,
+    "text": "Workers invloved in plant operation work in chemical plants"
+   },
+   {
+    "id": 171623,
+    "text": "Workers invloved in plant operation work in rubber & textile plants"
+   },
+   {
+    "id": 171624,
+    "text": "Technicians working in low electrical voltage and related occupation"
+   },
+   {
+    "id": 171625,
+    "text": "Technicians working in high electrical voltage and related occupation"
+   },
+   {
+    "id": 171626,
+    "text": "Adventure sports, Instructor or ralated occupation"
+   },
+   {
+    "id": 171627,
+    "text": "Acrobats & professional sportsmen"
+   },
+   {
+    "id": 171628,
+    "text": "Aviation, Railways related workers"
+   },
+   {
+    "id": 171629,
+    "text": "Shipping crew & related workers"
+   },
+   {
+    "id": 171630,
+    "text": "Oil rig workers"
+   },
+   {
+    "id": 171631,
+    "text": "Workers exposed to radiation, poisonous, inflammable and toxic chemicals"
+   },
+   {
+    "id": 171632,
+    "text": "Chef"
+   },
+   {
+    "id": 171633,
+    "text": "Supervisor in office work"
+   },
+   {
+    "id": 171634,
+    "text": "Drivers for goods carring vehicles"
+   },
+   {
+    "id": 171635,
+    "text": "Drivers for Public carrying vehicles (Gov. transport e.g, City Bus, Metro, Railway)"
+   },
+   {
+    "id": 171636,
+    "text": "Aerial photography"
+   },
+   {
+    "id": 171637,
+    "text": "Fire Brigade"
+   },
+   {
+    "id": 171638,
+    "text": "Fire Brigade-Very Special Duties"
+   },
+   {
+    "id": 171639,
+    "text": "Fireman"
+   },
+   {
+    "id": 171640,
+    "text": "Fisherman - Deep Sea"
+   },
+   {
+    "id": 171641,
+    "text": "Fisherman - Inshore"
+   },
+   {
+    "id": 171642,
+    "text": "Pilot (Airlines)"
+   },
+   {
+    "id": 171643,
+    "text": "Pilot (Private Jet, Helicopter)"
+   },
+   {
+    "id": 171644,
+    "text": "Employees of the company- Contractual"
+   },
+   {
+    "id": 171645,
+    "text": "Employees of the company- On Roll"
+   },
+   {
+    "id": 171646,
+    "text": "Employees of the company- On Roll and Contractual"
+   },
+   {
+    "id": 171647,
+    "text": "Office Executives"
+   },
+   {
+    "id": 171648,
+    "text": "Armed Force"
+   },
+   {
+    "id": 171653,
+    "text": "Onsite Construction Workers"
+   },
+   {
+    "id": 171655,
+    "text": "Pentioner/Retired (Armed Forces)"
+   },
+   {
+    "id": 171656,
+    "text": "Pentioner/Retired (excluding armed )"
+   },
+   {
+    "id": 171657,
+    "text": "Photographers"
+   },
+   {
+    "id": 171659,
+    "text": "Reporters"
+   },
+   {
+    "id": 171661,
+    "text": "NA"
+   }
+  ]
+ },
+ "states": [
+  {
+   "id": 41,
+   "text": "LADHAKH U.T."
+  },
+  {
+   "id": 40,
+   "text": "Telangana"
+  },
+  {
+   "id": 38,
+   "text": "Others"
+  },
+  {
+   "id": 37,
+   "text": "UNION TERRITORY"
+  },
+  {
+   "id": 36,
+   "text": "MEGHALAYA"
+  },
+  {
+   "id": 35,
+   "text": "Unknown"
+  },
+  {
+   "id": 34,
+   "text": "WEST BENGAL"
+  },
+  {
+   "id": 33,
+   "text": "UTTARAKHAND"
+  },
+  {
+   "id": 32,
+   "text": "UTTAR PRADESH"
+  },
+  {
+   "id": 31,
+   "text": "TRIPURA"
+  },
+  {
+   "id": 30,
+   "text": "TAMIL NADU"
+  },
+  {
+   "id": 29,
+   "text": "SIKKIM"
+  },
+  {
+   "id": 28,
+   "text": "RAJASTHAN"
+  },
+  {
+   "id": 27,
+   "text": "PUNJAB"
+  },
+  {
+   "id": 26,
+   "text": "Pondicherry U.T."
+  },
+  {
+   "id": 25,
+   "text": "ODISHA"
+  },
+  {
+   "id": 24,
+   "text": "NAGALAND"
+  },
+  {
+   "id": 23,
+   "text": "MIZORAM"
+  },
+  {
+   "id": 22,
+   "text": "Manipur"
+  },
+  {
+   "id": 21,
+   "text": "MAHARASHTRA"
+  },
+  {
+   "id": 20,
+   "text": "MADHYA PRADESH"
+  },
+  {
+   "id": 19,
+   "text": "Lakshadweep U.T."
+  },
+  {
+   "id": 18,
+   "text": "Kerala"
+  },
+  {
+   "id": 17,
+   "text": "KARNATAKA"
+  },
+  {
+   "id": 16,
+   "text": "JHARKHAND"
+  },
+  {
+   "id": 15,
+   "text": "Jammu and Kashmir"
+  },
+  {
+   "id": 14,
+   "text": "HIMACHAL PRADESH"
+  },
+  {
+   "id": 13,
+   "text": "HARYANA"
+  },
+  {
+   "id": 12,
+   "text": "GUJARAT"
+  },
+  {
+   "id": 11,
+   "text": "Goa"
+  },
+  {
+   "id": 10,
+   "text": "DELHI"
+  },
+  {
+   "id": 9,
+   "text": "Daman and Diu"
+  },
+  {
+   "id": 8,
+   "text": "Dadra and Nagar Haveli"
+  },
+  {
+   "id": 7,
+   "text": "Chhattisgarh"
+  },
+  {
+   "id": 6,
+   "text": "Chandigarh U.T."
+  },
+  {
+   "id": 5,
+   "text": "BIHAR"
+  },
+  {
+   "id": 4,
+   "text": "ASSAM"
+  },
+  {
+   "id": 3,
+   "text": "ARUNACHAL PRADESH"
+  },
+  {
+   "id": 2,
+   "text": "Andhra Pradesh"
+  },
+  {
+   "id": 1,
+   "text": "Andaman And Nicobar Islands"
+  }
+ ],
+ "gainPlanSumInsured": [
+  {
+   "planId": 100,
+   "sumInsured": 300000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 100,
+   "sumInsured": 500000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1000000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1500000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 101,
+   "sumInsured": 2000000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 102,
+   "sumInsured": 2500000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 102,
+   "sumInsured": 3000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 102,
+   "sumInsured": 5000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 102,
+   "sumInsured": 10000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 102,
+   "sumInsured": 30000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 102,
+   "sumInsured": 50000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 1
+  },
+  {
+   "planId": 100,
+   "sumInsured": 300000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 100,
+   "sumInsured": 500000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 100,
+   "sumInsured": 600000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 100,
+   "sumInsured": 900000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1000000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1200000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1500000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1800000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 101,
+   "sumInsured": 2000000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 101,
+   "sumInsured": 2400000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 2500000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 3000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 3600000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 4000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 4800000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 5000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 6000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 7200000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 8000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 10000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 30000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 102,
+   "sumInsured": 50000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 2
+  },
+  {
+   "planId": 100,
+   "sumInsured": 300000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 100,
+   "sumInsured": 500000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 100,
+   "sumInsured": 600000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 100,
+   "sumInsured": 900000,
+   "planName": "Plus",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1200000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1800000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 101,
+   "sumInsured": 2400000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1000000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 101,
+   "sumInsured": 1500000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 101,
+   "sumInsured": 2000000,
+   "planName": "Power",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 2500000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 3000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 5000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 10000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 3600000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 4000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 4800000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 6000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 7200000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  },
+  {
+   "planId": 102,
+   "sumInsured": 8000000,
+   "planName": "Prime",
+   "productCode": 2888,
+   "businessTypeId": 5
+  }
+ ]
+}

@@ -18,7 +18,7 @@ import config from './config/env.js';
 import { apiLogContext } from './middleware/apiLogContext.js';
 import {
   createNivabupaRouter, createItgiRouter, createFgRouter, createIciciRouter, createCholaRouter,
-  createGalaxyRouter, createNivabupaProbeRouter,
+  createGalaxyRouter, createIndusindRouter, createNivabupaProbeRouter,
 } from './index.js';
 
 export function createApp() {
@@ -134,6 +134,15 @@ export function createApp() {
   app.use(galaxyRouter);
   if (config.aliasPrefix) {
     app.use(config.aliasPrefix, galaxyRouter);
+  }
+
+  // IndusInd General, mounted the same way and under the same alias. The
+  // alias mount is also what IndusInd's pages reach: INDUSIND_PAYMENT_RETURN_URL
+  // and INDUSIND_KYC_RETURN_URL are https://<host>/health/indusind/…
+  const indusindRouter = createIndusindRouter();
+  app.use(indusindRouter);
+  if (config.aliasPrefix) {
+    app.use(config.aliasPrefix, indusindRouter);
   }
 
   // GET /healthz, GET /readyz — outside the /nivabupa prefix so a load balancer

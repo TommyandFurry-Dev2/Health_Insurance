@@ -1,5 +1,7 @@
 import config, { ICICI_PATH_VARIABLES } from '../config/env.js';
 import { GALAXY_OPERATIONS } from '../constants/galaxy.constants.js';
+import { INDUSIND_PRODUCTS, INDUSIND_PATHS } from '../constants/indusind.constants.js';
+import { readErrorMessages as readIndusindErrors } from './indusind.helper.js';
 import { decryptKycPayload } from './nivabupaKycCrypto.helper.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -22,6 +24,7 @@ const SERVICE_NAMES = {
   'icici-lombard': 'ICICI Lombard',
   'chola-ms': 'Chola MS',
   'galaxy-health': 'Galaxy Health',
+  'indusind-general': 'IndusInd General',
   'agent-otp': 'TommyandFurry agent API (OTP)',
   'my-policies': 'TommyandFurry My Policies',
 };
@@ -160,6 +163,18 @@ const GALAXY = (c) => Object.entries(GALAXY_OPERATIONS).map(([api, { path }]) =>
   service: 'galaxy-health', base: c.galaxy.baseUrl, path, api,
 }));
 
+// IndusInd's coverage path carries its own query string (productcode, planId);
+// only the path is matched.
+const INDUSIND = (c) => [
+  ...Object.values(INDUSIND_PRODUCTS).flatMap((product) => Object.entries(product.paths)
+    .filter(([, path]) => path)
+    .map(([op, path]) => ({
+      service: 'indusind-general', base: c.indusind.baseUrl, path: path.split('?')[0],
+      api: `${product.key.toLowerCase()}.${op}`, apiName: `${product.name} ${label(op)}`,
+    }))),
+  ...Object.entries(INDUSIND_PATHS).map(([api, path]) => ({ service: 'indusind-general', base: c.indusind.baseUrl, path, api })),
+];
+
 const OTP = (c) => [{
   service: 'agent-otp', url: c.healthJourney?.otpVerifyUrl, api: 'agentCheck', apiName: 'OTP Verify (agent_check)',
 }];
@@ -168,7 +183,7 @@ const MY_POLICIES = (c) => [{ service: 'my-policies', url: c.myPolicies?.url, ap
 
 // Read from the live config on every call rather than cached, so a process that
 // is pointed somewhere else (a test, a second profile) is named correctly.
-const endpoints = () => [ITGI, NIVA, FG, ICICI, CHOLA, GALAXY, OTP, MY_POLICIES].flatMap((build) => build(config));
+const endpoints = () => [ITGI, NIVA, FG, ICICI, CHOLA, GALAXY, INDUSIND, OTP, MY_POLICIES].flatMap((build) => build(config));
 
 // The service file an unrecognised URL was called from.
 const BY_CALLER = [
@@ -177,6 +192,7 @@ const BY_CALLER = [
   [/\/icici\w*\.service/, 'icici-lombard'],
   [/\/chola\w*\.service/, 'chola-ms'],
   [/\/galaxy\w*\.service/, 'galaxy-health'],
+  [/\/indusind\w*\.service/, 'indusind-general'],
   [/\/(nivabupa|caseApi|genericApi|soap)\w*\.service/, 'niva-bupa'],
   [/\/healthJourneyOtp\.service/, 'agent-otp'],
 ];
@@ -316,6 +332,14 @@ function galaxyRejection(d) {
   return { message: [code, text(d.statusDescription), desc].filter(Boolean).join(' — '), details: null };
 }
 
+// ErrorMessages.ErrMessages on Coverage / Premium / Proposal; success:false on CKYC.
+// ReferalMessages (NSTP) are not a rejection.
+function indusindRejection(d) {
+  const { errors, errorCode } = readIndusindErrors(d);
+  if (errors.length) return { message: errors.join('; '), details: { errorCode } };
+  return d.success === false ? { message: text(d.message) || 'success: false', details: null } : null;
+}
+
 function genericRejection(d) {
   const status = text(d.Status ?? d.status).toLowerCase();
   if (d.success === false || ['failure', 'failed', 'fail', 'error', 'false'].includes(status)) {
@@ -330,6 +354,7 @@ const REJECTION = {
   'icici-lombard': iciciRejection,
   'chola-ms': cholaRejection,
   'galaxy-health': galaxyRejection,
+  'indusind-general': indusindRejection,
 };
 
 function fgRejection(xml) {
@@ -414,6 +439,9 @@ function readSecrets() {
   const bundled = [
     config.nivabupa.clientSecret, config.nivabupa.payment.encryptionKey, config.nivabupa.payment.decryptionKey,
     config.db.password,
+    // IndusInd's kit lists UserID and SourceSystemID under "Credentials", with
+    // AuthToken; their names end in neither _TOKEN nor _KEY.
+    config.indusind?.userId, config.indusind?.sourceSystemId,
   ];
   const basic = [
     [config.itgi.username, config.itgi.password],

@@ -19,6 +19,8 @@
 // only), which is enough to tell "the wrong key is set" from "no key is set"
 // without putting a live partner credential in a log pm2 keeps on disk.
 
+import fs from 'node:fs';
+
 import config, {
   fallbackVariableNames,
   missingItgiVariables,
@@ -37,12 +39,16 @@ import config, {
   cholaFreechargeIsUnconfigured,
   missingGalaxyVariables,
   galaxyIsUnconfigured,
+  missingIndusindVariables,
+  missingIndusindReturnVariables,
+  indusindIsUnconfigured,
   iciciProductionPathsNotSet,
   iciciProductionIsUnconfigured,
   iciciEnvironmentRefusal,
 } from './env.js';
 import { CHOLA_PAYMENT_MODES } from '../constants/chola.constants.js';
 import { GALAXY_PAYMENT_RETURN_PAGE } from '../constants/galaxy.constants.js';
+import { INDUSIND_PAYMENT_RETURN_PAGE, INDUSIND_KYC_RETURN_PAGE } from '../constants/indusind.constants.js';
 import { resolveFrontendReturnUrl } from '../helpers/payment.helper.js';
 
 // Without these, the named flow cannot work at all — there is no fallback and
@@ -331,6 +337,32 @@ export function validateConfig({ strict = process.env.STRICT_ENV === '1' } = {})
   }
   console.log('');
 
+  // ── IndusInd General ──
+  //
+  // Optional, like the others: IndusInd issue every value, so missing means the
+  // /indusind endpoints answer 503 and nothing else is affected.
+  const indusindMissing = missingIndusindVariables();
+  const ind = config.indusind;
+  console.log('  IndusInd General (optional — every other insurer is unaffected either way)');
+  if (indusindIsUnconfigured()) {
+    console.log('    not configured — /indusind endpoints answer 503');
+  } else {
+    console.log('    environment                 :', ind.environment);
+    console.log('    base URL                    :', describeUrl(ind.baseUrl));
+    console.log('    INDUSIND_USER_ID            :', describeSecret(ind.userId));
+    console.log('    INDUSIND_SOURCE_SYSTEM_ID   :', describeSecret(ind.sourceSystemId));
+    console.log('    INDUSIND_AUTH_TOKEN         :', describeSecret(ind.authToken));
+    console.log('    INDUSIND_SECURE_AUTH_TOKEN  :', ind.secureAuthToken ? describeSecret(ind.secureAuthToken) : 'not set (AuthToken is sent)');
+    console.log('    INDUSIND_SUBSCRIPTION_KEY   :', describeSecret(ind.subscriptionKey));
+    console.log('    payment Responseurl         :', describeUrl(ind.paymentReturnUrl));
+    console.log('    CKYC ReturnURL              :', describeUrl(ind.kycReturnUrl));
+    console.log('    payment return page         :', describeUrl(ind.frontendReturnUrl));
+    console.log('    KYC return page             :', describeUrl(ind.frontendKycReturnUrl));
+    console.log('    pincode master              :', ind.pincodeMasterFile ? (fs.existsSync(ind.pincodeMasterFile) ? 'set' : 'set, FILE NOT FOUND') : 'not set');
+    console.log('    session store               :', ind.storeDir);
+  }
+  console.log('');
+
   const fatal = [];
 
   // Reported above with the production profile; fatal only under STRICT_ENV=1.
@@ -424,6 +456,70 @@ export function validateConfig({ strict = process.env.STRICT_ENV === '1' } = {})
     } else if (returnPage.reason) {
       console.warn(`  ⚠️  GX_PAYMENT_FRONTEND_RETURN_URL is ignored: ${returnPage.reason}.`);
       console.warn(`       It must be an allowed origin's ${GALAXY_PAYMENT_RETURN_PAGE} page (GX_PAYMENT_FRONTEND_RETURN_ORIGINS).`);
+      console.warn('');
+    }
+  }
+
+  // IndusInd: warnings only, never fatal outside STRICT_ENV — the server is
+  // shared with the other insurers and an IndusInd setting must not stop them.
+  if (!indusindIsUnconfigured()) {
+    if (indusindMissing.length > 0) {
+      console.warn('  ⚠️  IndusInd General is PARTIALLY configured — missing:');
+      console.warn(`       ${indusindMissing.join(', ')}`);
+      console.warn('       The /indusind endpoints will answer 503 until these are set.');
+      console.warn('');
+      if (strict) fatal.push(...indusindMissing);
+    }
+    const indusindReturnMissing = missingIndusindReturnVariables();
+    if (indusindReturnMissing.length > 0) {
+      console.warn(`  ⚠️  IndusInd return URLs not set — ${indusindReturnMissing.join(', ')}:`);
+      console.warn('       quotes and proposals work; payment sessions and CKYC calls answer 503.');
+      console.warn('');
+    }
+    for (const [name, value] of [['INDUSIND_PAYMENT_RETURN_URL', ind.paymentReturnUrl], ['INDUSIND_KYC_RETURN_URL', ind.kycReturnUrl]]) {
+      if (!value) continue;
+      if (insecurePublicReturnUrl(value)) {
+        console.warn(`  ⚠️  ${name} is plain http on a public host: a redirect to https in front of this`);
+        console.warn('       service would drop what IndusInd send back. Use the https URL.');
+        console.warn('');
+      }
+      if (String(value).includes('?')) {
+        console.warn(`  ⚠️  ${name} has a query string; IndusInd append their own ("?Output=…" on payment).`);
+        console.warn('');
+      }
+    }
+    for (const [name, value, page] of [
+      ['INDUSIND_FRONTEND_RETURN_URL', ind.frontendReturnUrl, INDUSIND_PAYMENT_RETURN_PAGE],
+      ['INDUSIND_FRONTEND_KYC_RETURN_URL', ind.frontendKycReturnUrl, INDUSIND_KYC_RETURN_PAGE],
+    ]) {
+      const resolved = resolveFrontendReturnUrl(value, ind.frontendReturnOrigins, page);
+      if (!value) {
+        console.warn(`  ⚠️  ${name} is not set: a buyer whose session is not matched sees a neutral`);
+        console.warn(`       "could not confirm" page instead of the website ${page} page.`);
+        console.warn('');
+      } else if (resolved.reason) {
+        console.warn(`  ⚠️  ${name} is ignored: ${resolved.reason}.`);
+        console.warn(`       It must be an allowed origin's ${page} page (INDUSIND_FRONTEND_RETURN_ORIGINS).`);
+        console.warn('');
+      }
+    }
+    if (!ind.pincodeMasterFile || !fs.existsSync(ind.pincodeMasterFile)) {
+      console.warn('  ⚠️  INDUSIND_PINCODE_MASTER_FILE is not set or not found: proposals need StateID /');
+      console.warn('       DistrictID / CityID from IndusInd\'s pincode master, and GET /indusind/pincode answers 503.');
+      console.warn('');
+    }
+    // The kit documents one host, https://api.brobotinsurance.com, as UAT. Said
+    // loudly in both directions; never fatal.
+    const kitUatHost = /(^|\.)api\.brobotinsurance\.com$/i;
+    let indusindHost = '';
+    try { indusindHost = new URL(ind.baseUrl).hostname; } catch { /* reported above */ }
+    if (ind.environment === 'production' && kitUatHost.test(indusindHost)) {
+      console.warn('  ⚠️  INDUSIND_ENVIRONMENT=production but INDUSIND_BASE_URL is the host the kit documents as UAT.');
+      console.warn('');
+    }
+    if (isProduction && ind.environment !== 'production') {
+      console.warn('  ⚠️  NODE_ENV=production with INDUSIND_ENVIRONMENT=uat: IndusInd calls go to their UAT and');
+      console.warn('       rows are labelled UAT. Expected until IndusInd issue production values.');
       console.warn('');
     }
   }

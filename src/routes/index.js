@@ -17,6 +17,8 @@ import chola_routes from './chola.routes.js';
 import galaxy_routes from './galaxy.routes.js';
 import { paymentBodyError as galaxyPaymentBodyError } from '../controllers/galaxy.controller.js';
 import { GALAXY_PATH_PREFIX } from '../constants/galaxy.constants.js';
+import indusind_routes from './indusind.routes.js';
+import { INDUSIND_PATH_PREFIX } from '../constants/indusind.constants.js';
 import { resolveJourney } from '../middleware/journeyContext.js';
 import { logRequest } from '../middleware/requestLogger.js';
 import { errorHandler, notFound } from '../middleware/errorHandler.js';
@@ -85,6 +87,13 @@ export const CHOLA_PATH_PREFIX = '/chola-ms';
 // in constants/galaxy.constants.js), and so does every piece of its middleware
 // — the same scoping property the prefixes above have, for the same reason.
 export { GALAXY_PATH_PREFIX };
+
+// Every IndusInd General route lives under this prefix ('/indusind', defined
+// in constants/indusind.constants.js), and so does every piece of its
+// middleware — the same scoping property, for the same reason. It is also the
+// tail of the two return URLs IndusInd's pages send the buyer to
+// (INDUSIND_PAYMENT_RETURN_URL, INDUSIND_KYC_RETURN_URL).
+export { INDUSIND_PATH_PREFIX };
 
 // verify: captures the exact raw bytes on req.rawBody before the body is
 // decoded — kept from the original backend for diagnosing the NivaBupa
@@ -407,6 +416,38 @@ export function createGalaxyRouter() {
 
   router.use(GALAXY_PATH_PREFIX, notFound);
   router.use(GALAXY_PATH_PREFIX, errorHandler);
+
+  return router;
+}
+
+// The IndusInd General router — a sibling of the insurer routers above, built
+// the same way and scoped to its own prefix, so a deployment never given
+// INDUSIND_* answers 503 on its own paths and nothing here can touch another
+// insurer's request.
+//   * body limit — INDUSIND_INBOUND_BODY_LIMIT (256kb): proposal bodies and the
+//     KYC page's form post; no file uploads pass through this service.
+//   * no rate limiting — the two return URLs must never answer 429.
+//   * urlencoded as well as JSON — the document-upload page's post-back format
+//     is not documented.
+export function createIndusindRouter() {
+  const router = express.Router();
+
+  router.use(
+    INDUSIND_PATH_PREFIX,
+    cors(corsOptions()),
+    express.json({ limit: config.indusind.inboundBodyLimit }),
+    express.urlencoded({ extended: false, limit: config.indusind.inboundBodyLimit }),
+    logRequest,
+  );
+
+  // Optional journey identity, as on the other routers; it deletes journeyId /
+  // resumeToken from the body, so neither is sent to IndusInd.
+  router.use(INDUSIND_PATH_PREFIX, resolveJourney);
+
+  router.use(indusind_routes);
+
+  router.use(INDUSIND_PATH_PREFIX, notFound);
+  router.use(INDUSIND_PATH_PREFIX, errorHandler);
 
   return router;
 }

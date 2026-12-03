@@ -28,6 +28,7 @@ import config, {
   missingCholaFreechargeVariables, cholaFreechargeIsUnconfigured,
   iciciProductionPathsNotSet,
   missingGalaxyVariables, galaxyIsUnconfigured,
+  missingIndusindVariables, missingIndusindReturnVariables, indusindIsUnconfigured,
 } from './config/env.js';
 import { galaxyClient } from './services/galaxyClient.service.js';
 import { keyStatus as galaxyKeyStatus } from './services/galaxyApi.service.js';
@@ -48,6 +49,7 @@ export {
   createIciciRouter,
   createCholaRouter,
   createGalaxyRouter,
+  createIndusindRouter,
   createNivabupaProbeRouter,
   NIVABUPA_PATH_PREFIX,
   ITGI_PATH_PREFIX,
@@ -55,6 +57,7 @@ export {
   ICICI_PATH_PREFIX,
   CHOLA_PATH_PREFIX,
   GALAXY_PATH_PREFIX,
+  INDUSIND_PATH_PREFIX,
 } from './routes/index.js';
 
 let sweeper = null;
@@ -126,6 +129,7 @@ export async function startNivabupa() {
   reportIcici(alias);
   reportChola(alias);
   reportGalaxy(alias);
+  reportIndusind(alias);
   startGalaxyKeyScheduler();
 
   const dbStatus = await db.verifyConnection();
@@ -493,6 +497,44 @@ function reportGalaxy(alias) {
   const missing = missingGalaxyVariables();
   if (missing.length > 0) {
     console.error(`  ❌ Partially configured — missing ${missing.join(', ')}. These endpoints answer 503.`);
+  }
+}
+
+// The IndusInd General half of the boot banner. Prints no values: the routes,
+// the host and which required names are missing.
+function reportIndusind(alias) {
+  console.log('');
+  console.log('🩺 IndusInd General — Health Infinity (2824), Health Gain (2888)');
+  console.log('');
+
+  if (indusindIsUnconfigured()) {
+    console.log('  Not configured — the /indusind endpoints answer 503 naming what is missing.');
+    console.log('  Set INDUSIND_BASE_URL, INDUSIND_USER_ID, INDUSIND_SOURCE_SYSTEM_ID, INDUSIND_AUTH_TOKEN and');
+    console.log('  INDUSIND_SUBSCRIPTION_KEY to enable (docs/indusind.md). Every other insurer is unaffected.');
+    return;
+  }
+
+  console.log('  CONFIG   : GET  /indusind/config/test');
+  console.log('  MASTERS  : GET  /indusind/masters, /indusind/pincode/:pin');
+  console.log('  QUOTE    : POST /indusind/health-infinity/{coverage,premium}, /indusind/health-gain/premium');
+  console.log('  PROPOSAL : POST /indusind/health-infinity/proposal, /indusind/health-gain/proposal');
+  console.log('  KYC      : POST /indusind/ckyc → GET /indusind/kyc/result/:token');
+  console.log('  KYC BACK : ALL  /indusind/kyc/return            ⚠️ IndusInd document-upload page posts here');
+  console.log('  PAYMENT  : POST /indusind/payment/session       → IndusInd payment page (GET)');
+  console.log('  RETURN   : ALL  /indusind/payment/return        ⚠️ IndusInd return the buyer here (?Output=)');
+  console.log('  RESULT   : GET  /indusind/payment/result/:token[/document]');
+  console.log('');
+  if (alias) {
+    console.log(`  (every /indusind route is also served under the ${alias} prefix)`);
+  }
+  let host = config.indusind.baseUrl;
+  try { host = new URL(config.indusind.baseUrl).host; } catch { /* printed as set */ }
+  console.log(`  Environment        → ${config.indusind.environment}`);
+  console.log(`  Upstream host      → ${host || '(INDUSIND_BASE_URL not set)'}`);
+  console.log(`  Pincode master     → ${config.indusind.pincodeMasterFile ? 'set' : 'not set — proposals cannot get StateID/DistrictID/CityID'}`);
+  const missing = [...missingIndusindVariables(), ...missingIndusindReturnVariables()];
+  if (missing.length > 0) {
+    console.error(`  ❌ Partially configured — missing ${missing.join(', ')}.`);
   }
 }
 

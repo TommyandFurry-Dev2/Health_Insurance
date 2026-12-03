@@ -28,6 +28,10 @@ data/my-policies/
 # (GX_PAYMENT_STORE_DIR). Runtime state — never commit.
 data/galaxy-payments/
 
+# IndusInd General payment and KYC sessions (INDUSIND_STORE_DIR). Runtime state
+# with buyer references — never commit.
+data/indusind/
+
 # GHI curl captures carry the Authorization value. Never commit.
 Galaxy_*.curl.txt
 

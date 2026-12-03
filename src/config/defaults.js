@@ -428,6 +428,38 @@ export const GALAXY_DEFAULTS = {
   },
 };
 
+// IndusInd General (Health Infinity 2824, Health Gain 2888). No host and no
+// credential here: the kit gives the host only as a UAT example and masks every
+// credential (docs/indusind.md). These are this service's own operating values.
+export const INDUSIND_DEFAULTS = {
+  // The kit documents the APIM subscription key as a "Subscription-Key" header
+  // on Verify_CKYC_Details only. Sent on every server-to-server call under this
+  // name until IndusInd say otherwise (INDUSIND_SUBSCRIPTION_KEY_HEADER).
+  subscriptionKeyHeader: 'Subscription-Key',
+  // The payment page takes it as a query parameter, by this name.
+  subscriptionKeyParam: 'subscription-key',
+  // Retries cover transport failures and 502/503/504 only, and never
+  // ProposalCreation (a retried proposal could create a second one).
+  maxRetries: 2,
+  retryBaseDelayMs: 500,
+  // Body limit for the inbound KYC and payment returns.
+  inboundBodyLimit: '256kb',
+  // Where payment sessions, results and KYC results wait, relative to the
+  // working directory (gitignored like data/galaxy-payments).
+  storeDir: './data/indusind',
+  // How long a payment or KYC session can still be completed or read.
+  sessionTtlHours: 72,
+  // An upstream re-check of a payment result at most this often per session.
+  recheckMinSeconds: 15,
+  // Policy schedules are fetched from IndusInd's DownloadLink. Only these hosts
+  // (and their subdomains) are fetched. reliancegeneral.co.in is the host of the
+  // sample DownloadLink in DownloadScheduleLink.docx; the API host is added at
+  // run time.
+  documentHosts: 'reliancegeneral.co.in',
+  // A policy schedule larger than this is refused.
+  maxDocumentBytes: 15 * 1024 * 1024,
+};
+
 // Novacred's own channel identity on every UW Decision / Data Push request
 // (NivaBupa's observations on our payload, 2026-08-07). Not per-buyer data —
 // there is no form field or API response any of them could come from.
@@ -536,6 +568,14 @@ export const TIMEOUT_DEFAULTS = {
   // The working implementation's HTTP_TIMEOUT_MS default, which every GHI call
   // ran under. Kept under the SPA's 45s galaxyClient budget for one attempt.
   galaxy: 30000,
+
+  // ── IndusInd General ──
+  // No measured figure yet (no credentials, no live call). 30s per attempt,
+  // like ICICI and Chola, under the SPA's 60s budget. ProposalCreation is never
+  // retried, so its one attempt gets the whole budget.
+  indusind: 30000,
+  // The policy schedule PDF, fetched from IndusInd's DownloadLink.
+  indusindDocument: 60000,
 };
 
 // Ours, not NivaBupa's — see config/env.js for why each default is what it is.
