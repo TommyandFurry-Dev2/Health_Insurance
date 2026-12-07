@@ -1047,8 +1047,18 @@ const config = {
       clientId: requiredEnv('GX_PAYMENT_CLIENT_ID') || null,
       clientSecret: requiredEnv('GX_PAYMENT_CLIENT_SECRET') || null,
       tokenTtlSeconds: numberEnvOr('GX_PAYMENT_TOKEN_TTL_SECONDS', GX.payment.tokenTtlSeconds),
+      // A second id/secret the token API also accepts (optional). Both pairs
+      // given to GHI so far (25 Nov: client id/secret; 27 Nov: e-mail/password)
+      // can then authenticate. Tokens still carry the first pair's id.
+      altClientId: requiredEnv('GX_PAYMENT_CLIENT_ID_2') || null,
+      altClientSecret: requiredEnv('GX_PAYMENT_CLIENT_SECRET_2') || null,
       // Only if GHI encrypt the result with a static AES key they issue.
       aesKey: requiredEnv('GX_PAYMENT_AES_KEY') || null,
+      // GHI's redirect parameters (GHI mail, 7 Dec 2026): AES/CBC/NoPadding,
+      // with the "Salt" GHI issued as the AES key and GHI's IV (16 characters
+      // each). Unset = the redirect's encrypted order id cannot be read.
+      redirectSalt: requiredEnv('GX_PAYMENT_REDIRECT_SALT') || null,
+      redirectIv: requiredEnv('GX_PAYMENT_REDIRECT_IV') || null,
       // Where the buyer goes when the order's own /galaxy-return page is not
       // known (absolute, a /galaxy-return page).
       frontendReturnUrl: requiredEnv('GX_PAYMENT_FRONTEND_RETURN_URL') || null,

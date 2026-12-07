@@ -258,7 +258,9 @@ export function testConfig(req, res) {
     opsRoutesEnabled: Boolean(config.galaxy.opsKey),
     payment: {
       tokenApi: galaxyPayment.tokenApiConfigured() ? 'on' : 'off (GX_PAYMENT_CLIENT_ID / GX_PAYMENT_CLIENT_SECRET)',
+      secondCredentials: config.galaxy.payment.altClientId && config.galaxy.payment.altClientSecret ? 'set' : 'not set',
       staticAesKey: config.galaxy.payment.aesKey ? 'set' : 'not set',
+      redirectDecryption: config.galaxy.payment.redirectSalt && config.galaxy.payment.redirectIv ? 'set' : 'not set (GX_PAYMENT_REDIRECT_SALT / GX_PAYMENT_REDIRECT_IV)',
       defaultReturnPage: config.galaxy.payment.frontendReturnUrl ? 'set' : 'not set',
     },
     dictionary: { file: DICTIONARY_SOURCE.file, sha256: DICTIONARY_SOURCE.sha256 },

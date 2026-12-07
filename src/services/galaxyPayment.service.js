@@ -41,7 +41,11 @@ import { observe } from './policyRecorder.service.js';
 //      decrypted exactly as an API response is.
 //   2. A static AES key, if GHI issue one (GX_PAYMENT_AES_KEY), with GHI's
 //      AES-256-GCM packing.
-//   3. Plain fields (order_id, status…) — used to route the buyer, but a
+//   3. GHI's redirect cipher (mail of 7 Dec 2026): AES/CBC/NoPadding with their
+//      "Salt" and IV (GX_PAYMENT_REDIRECT_SALT / _IV). On UAT the redirect
+//      carries only our order id, encrypted so. Replayable (fixed key and IV),
+//      so like plain fields it routes the buyer but sets no status itself.
+//   4. Plain fields (order_id, status…) — used to route the buyer, but a
 //      status is applied only when it was decrypted (1, 2) or came on the
 //      token-authenticated callback.
 //
@@ -94,13 +98,46 @@ const credentialMatches = (given, expected) => {
   return plain || encoded;
 };
 
+/** The id/secret pairs the token API accepts: GX_PAYMENT_CLIENT_ID/_SECRET, then the optional _2 pair. */
+const credentialPairs = () => [
+  [payCfg().clientId, payCfg().clientSecret],
+  [payCfg().altClientId, payCfg().altClientSecret],
+].filter(([id, secret]) => id && secret);
+
+// Field names, compared without case, "_" or "-". GHI's own APIs name an e-mail
+// `emailId` (createOrder); GHI's mail of 27 Nov 2026 says only "email address and
+// password", so the usual spellings are all read.
+const fieldName = (k) => String(k).toLowerCase().replace(/[^a-z0-9]/g, '');
+const ID_FIELDS = ['clientid', 'email', 'emailid', 'emailaddress', 'username', 'userid', 'loginid'];
+const SECRET_FIELDS = ['clientsecret', 'password', 'pwd', 'passwd'];
+
+function findField(obj, names) {
+  if (!obj || typeof obj !== 'object') return {};
+  for (const name of names) {
+    const key = Object.keys(obj).find((k) => fieldName(k) === name);
+    if (key !== undefined && obj[key] !== null && obj[key] !== undefined && obj[key] !== '') return { key, value: String(obj[key]) };
+  }
+  return {};
+}
+
+/** The token request's body as an object: parsed JSON/form, else its raw text read as JSON or a query string. */
+function tokenBody(req) {
+  const b = req.body;
+  if (b && typeof b === 'object' && !Buffer.isBuffer(b) && Object.keys(b).length) return b;
+  const raw = Buffer.isBuffer(b) ? b : Buffer.isBuffer(req.rawBody) ? req.rawBody : null;
+  const text = raw ? raw.toString('utf8') : typeof b === 'string' ? b : '';
+  return (text.trim() && parseText(text.trim())) || {};
+}
+
 /**
  * The client id/secret from the token request, in any of the forms a
  * client-credentials caller sends:
  *   JSON or form {clientId, clientSecret} / {client_id, client_secret} /
- *   {email | emailId | emailAddress | email_address | userName | username, password}
+ *   {email | emailId | emailAddress | userName | userId | loginId, password | pwd}
+ *   (field names in any case)
  *   "Authorization: Basic base64(id:secret)", or Basic B64(ROT47(B64(id:secret)))
  * Each value may itself be plain or B64(ROT47(B64())) encoded (credentialMatches).
+ * `from`, `idField` and `secretField` say where they were found, for the log of a refusal.
  */
 function credentialsOf(req) {
   const auth = String(req.headers.authorization || '');
@@ -108,23 +145,52 @@ function credentialsOf(req) {
     const token = auth.replace(/^basic\s+/i, '').trim();
     for (const decoded of [Buffer.from(token, 'base64').toString('utf8'), decodeGhiEncoded(token)]) {
       const i = typeof decoded === 'string' ? decoded.indexOf(':') : -1;
-      if (i > 0) return { id: decoded.slice(0, i), secret: decoded.slice(i + 1) };
+      if (i > 0) return { id: decoded.slice(0, i), secret: decoded.slice(i + 1), from: 'basic', idField: null, secretField: null };
     }
   }
-  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  // Never from the query string: a URL with a secret in it ends up in access logs.
+  const body = tokenBody(req);
+  const id = findField(body, ID_FIELDS);
+  const secret = findField(body, SECRET_FIELDS);
+  if (id.key || secret.key) return { id: id.value, secret: secret.value, from: 'body', idField: id.key ?? null, secretField: secret.key ?? null };
+  return { id: undefined, secret: undefined, from: 'none', idField: null, secretField: null };
+}
+
+/**
+ * A refused token request, described without any credential value: where the
+ * id/secret were found, whether each looks plain or B64(ROT47(B64())) encoded,
+ * its length, and whether it matches a configured value. GHI see only "Invalid
+ * client credentials."; this log says why. Its own keys avoid the words the log
+ * masks (secret, password, authorization, token).
+ */
+function describeRefusal(req, found) {
+  const describe = (value, expected) => {
+    if (value === undefined || value === null || value === '') return 'missing';
+    const form = decodeGhiEncoded(value) !== null ? 'encoded' : 'plain';
+    const match = expected.findIndex((e) => credentialMatches(value, e));
+    return `${form}, ${String(value).length} chars, ${match >= 0 ? `matches pair ${match + 1}` : 'no match'}`;
+  };
+  const body = req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body) ? req.body : null;
   return {
-    // GHI's own APIs name an e-mail `emailId` (createOrder); GHI's mail of 27 Nov 2026
-    // says only "email address and password", so the usual spellings are all read.
-    id: b.clientId ?? b.client_id ?? b.clientID ?? b.email ?? b.emailId ?? b.emailAddress ?? b.email_address ?? b.userName ?? b.username,
-    secret: b.clientSecret ?? b.client_secret ?? b.password,
+    contentType: req.headers['content-type'] || null,
+    bodyFields: body ? Object.keys(body).slice(0, 20) : [],
+    bodyBytes: Buffer.isBuffer(req.rawBody) ? req.rawBody.length : null,
+    queryFields: Object.keys(req.query || {}).slice(0, 20),
+    authScheme: req.headers.authorization ? String(req.headers.authorization).split(' ')[0] : null,
+    credentialsFrom: found.from,
+    idField: found.idField,
+    pwField: found.secretField,
+    id: describe(found.id, credentialPairs().map(([id]) => id)),
+    pw: describe(found.secret, credentialPairs().map(([, secret]) => secret)),
   };
 }
 
 /** POST /payment/token → { access_token, token_type, expires_in }. Throws 401/503. */
 export function issueToken(req, now = Date.now()) {
   if (!tokenApiConfigured()) throw configError('The Galaxy payment token API is off: GX_PAYMENT_CLIENT_ID / GX_PAYMENT_CLIENT_SECRET are not set.');
-  const { id, secret } = credentialsOf(req);
-  if (!credentialMatches(id, payCfg().clientId) || !credentialMatches(secret, payCfg().clientSecret)) {
+  const found = credentialsOf(req);
+  if (!credentialPairs().some(([id, secret]) => credentialMatches(found.id, id) && credentialMatches(found.secret, secret))) {
+    logger.warn('payment token refused: invalid client credentials', describeRefusal(req, found));
     throw galaxyError('Invalid client credentials.', { status: 401, code: 'UNAUTHORIZED', provider: null });
   }
   const ttl = payCfg().tokenTtlSeconds;
@@ -376,11 +442,78 @@ export function openResult(req, info = readBody(req)) {
     }
   }
 
-  // 3. Plain fields.
+  // 3. GHI's redirect cipher (GX_PAYMENT_REDIRECT_SALT / _IV). Not "verified": the
+  //    key and IV are fixed, so a value always encrypts alike and one captured from
+  //    an earlier payment can be replayed (a CHARGED beside another order's id). It
+  //    routes the buyer to their order; a status still needs the token-authenticated
+  //    callback, where receiveCallback trusts what it reads.
+  const decrypted = openRedirectFields([req.query, body], textBody);
+  if (decrypted) return { fields: decrypted, verified: false, scheme: 'redirect-aes' };
+
+  // 4. Plain fields.
   const plain = fieldsOf(Object.keys(body).length ? body : null) || fieldsOf(req.query) || (textBody ? fieldsOf(parseText(textBody)) : null);
   if (plain) return { fields: plain, verified: false, scheme: 'plain' };
 
   return { fields: null, verified: false, scheme: enc ? 'undecoded' : 'empty' };
+}
+
+/**
+ * One value in GHI's redirect cipher (GHI mail, 7 Dec 2026): AES/CBC/NoPadding
+ * with GHI's "Salt" as the AES key and GHI's IV, base64 or base64url; GHI pad the
+ * plain text with NUL bytes (PKCS#7 padding is taken off too). Seen on UAT: the
+ * redirect's order id, 32 bytes. Returns the plain text, or null when the value
+ * is not such a cipher text (a wrong key gives bytes, not text) or the settings
+ * are missing.
+ */
+function openRedirectValue(value) {
+  const { redirectSalt, redirectIv } = payCfg();
+  if (!redirectSalt || !redirectIv || typeof value !== 'string') return null;
+  const v = value.trim();
+  if (!/^[A-Za-z0-9+/_-]{16,}={0,2}$/.test(v)) return null;
+  const data = Buffer.from(v, 'base64'); // Node's base64 also reads the base64url alphabet
+  const key = Buffer.from(redirectSalt, 'utf8');
+  const iv = Buffer.from(redirectIv, 'utf8');
+  if (!data.length || data.length % 16 !== 0 || ![16, 24, 32].includes(key.length) || iv.length !== 16) return null;
+  try {
+    const decipher = crypto.createDecipheriv(`aes-${key.length * 8}-cbc`, key, iv);
+    decipher.setAutoPadding(false);
+    let out = Buffer.concat([decipher.update(data), decipher.final()]);
+    const pad = out[out.length - 1];
+    if (pad >= 1 && pad <= 16 && out.subarray(out.length - pad).every((b) => b === pad)) out = out.subarray(0, out.length - pad);
+    const text = out.toString('latin1').replace(/[\0\s]+$/, '');
+    return text && /^[\x20-\x7e]+$/.test(text) ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The result's fields when at least one parameter (query, body, or a text body)
+ * opens with the redirect cipher: each opened value replaces its cipher text, and
+ * one that opens to JSON or a query string adds its fields. Null otherwise.
+ */
+function openRedirectFields(sources, textBody) {
+  const merged = {};
+  let opened = false;
+  const take = (key, plain) => {
+    opened = true;
+    const inner = parseText(plain);
+    if (inner && typeof inner === 'object') Object.assign(merged, Array.isArray(inner) ? inner[0] : inner);
+    else if (key !== null) merged[key] = plain;
+  };
+  for (const source of sources) {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+    for (const [key, value] of Object.entries(source)) {
+      const plain = openRedirectValue(value);
+      if (plain !== null) take(key, plain);
+      else if (!(key in merged)) merged[key] = value;
+    }
+  }
+  if (!opened && textBody) {
+    const plain = openRedirectValue(textBody);
+    if (plain !== null) take(null, plain);
+  }
+  return opened ? fieldsOf(merged) : null;
 }
 
 // GHI's four result statuses (CREATED is ours, never GHI's).

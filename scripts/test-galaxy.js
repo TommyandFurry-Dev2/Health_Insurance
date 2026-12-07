@@ -76,6 +76,11 @@ const SECRETS = {
   opsKey: 'test-gx-ops-key-1234',
   payClientId: 'GHI-PAYMENT-TEST',
   payClientSecret: 'test-pay-secret-9f8e7d6c5b4a3210',
+  payClientId2: 'ghi.uat.caller@example.com',
+  payClientSecret2: 'Second-Pass-7731',
+  // Test values only (16 characters, like GHI's): never GHI's real Salt/IV.
+  redirectSalt: 'TESTSALT12345678',
+  redirectIv: 'TESTIV8765432109',
 };
 const PERSON = { pan: 'ABCDE1234F', mobile: '9876543210', email: 'asha.rao@example.com' };
 
@@ -94,7 +99,11 @@ Object.assign(process.env, {
   GX_OPS_KEY: SECRETS.opsKey,
   GX_PAYMENT_CLIENT_ID: SECRETS.payClientId,
   GX_PAYMENT_CLIENT_SECRET: SECRETS.payClientSecret,
+  GX_PAYMENT_CLIENT_ID_2: SECRETS.payClientId2,
+  GX_PAYMENT_CLIENT_SECRET_2: SECRETS.payClientSecret2,
   GX_PAYMENT_AES_KEY: '',
+  GX_PAYMENT_REDIRECT_SALT: SECRETS.redirectSalt,
+  GX_PAYMENT_REDIRECT_IV: SECRETS.redirectIv,
   GX_PAYMENT_STORE_DIR: PAY_DIR,
   GX_PAYMENT_FRONTEND_RETURN_URL: 'https://uat-site.tommyandfurry.com/insurance/get-quote/health/galaxy-return',
   GX_PAYMENT_FRONTEND_RETURN_ORIGINS: 'https://uat-site.tommyandfurry.com',
@@ -805,6 +814,41 @@ await test('token API: a wrong secret → 401; switched off (503) without GX_PAY
   }
 });
 
+await test('token API: the second pair (GX_PAYMENT_CLIENT_ID_2/_SECRET_2) works too, never mixed with the first', async () => {
+  const enc = (v) => Buffer.from(GxCrypto.rot47(Buffer.from(v, 'utf8').toString('base64')), 'utf8').toString('base64');
+  const post = (body) => call('POST', '/galaxy-health/payment/token', body);
+  const r = await post({ emailId: enc(SECRETS.payClientId2), password: enc(SECRETS.payClientSecret2) });
+  eq(r.status, 200, 'second pair, encoded');
+  // A token from the second pair authenticates a callback like any other.
+  eq((await call('POST', '/galaxy-health/payment/callback', resultFor('NO-SUCH-ORDER', 'CHARGED'), { Authorization: `Bearer ${r.json.access_token}` })).status, 200, 'callback with it');
+  eq((await post({ clientId: SECRETS.payClientId, clientSecret: SECRETS.payClientSecret })).status, 200, 'first pair still');
+  eq((await post({ clientId: SECRETS.payClientId, clientSecret: SECRETS.payClientSecret2 })).status, 401, 'first id + second secret');
+  eq((await post({ email: SECRETS.payClientId2, password: SECRETS.payClientSecret })).status, 401, 'second id + first secret');
+});
+
+await test('token API: field names in any case are read; credentials in the query string are not', async () => {
+  eq((await call('POST', '/galaxy-health/payment/token', { EmailID: SECRETS.payClientId2, Password: SECRETS.payClientSecret2 })).status, 200, 'EmailID/Password');
+  eq((await call('POST', '/galaxy-health/payment/token', { CLIENT_ID: SECRETS.payClientId, CLIENT_SECRET: SECRETS.payClientSecret })).status, 200, 'CLIENT_ID/CLIENT_SECRET');
+  // A test-only pair, so no real secret is ever put in a URL (and so in an access log).
+  const q = new URLSearchParams({ emailId: 'query-id', password: 'query-pw' });
+  eq((await call('POST', `/galaxy-health/payment/token?${q}`, {})).status, 401, 'query string');
+});
+
+await test('token API: a refusal is logged with where and how the credentials came, never their values', async () => {
+  const from = logged.length;
+  const r = await call('POST', '/galaxy-health/payment/token', { emailId: SECRETS.payClientId2, password: 'not-the-password' });
+  eq(r.status, 401, 'refused');
+  const line = logged.slice(from).find((l) => l.includes('payment token refused'));
+  assert(line, `no refusal log line in ${JSON.stringify(logged.slice(from))}`);
+  for (const part of ['"credentialsFrom":"body"', '"idField":"emailId"', '"pwField":"password"', '"id":"plain, 26 chars, matches pair 2"', '"pw":"plain, 16 chars, no match"', 'application/json']) {
+    assert(line.includes(part), `log line lacks ${part}: ${line}`);
+  }
+  assert(!line.includes(SECRETS.payClientId2) && !line.includes('not-the-password'), 'a credential value was logged');
+  const none = logged.length;
+  await call('POST', '/galaxy-health/payment/token', {});
+  assert(logged.slice(none).some((l) => l.includes('"credentialsFrom":"none"') && l.includes('"id":"missing"')), 'empty request described');
+});
+
 let orderA = null;
 await test('createOrder keeps frontendReturnUrl with the order and never sends it to GHI', async () => {
   orderA = await newOrder();
@@ -896,6 +940,57 @@ await test('redirect nothing can read → 303 to GX_PAYMENT_FRONTEND_RETURN_URL,
   eq([res.status, res.headers.get('location')], [303, FRONT], 'redirect');
   const cap = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'captures', captures().pop()), 'utf8'));
   eq([cap.via, cap.rawBody], ['return', 'opaque-ciphertext-AAAA'], 'captured');
+});
+
+/** GHI's redirect cipher, as seen on UAT: AES/CBC/NoPadding, NUL-padded, base64url. */
+const redirectCipher = (plain) => {
+  const c = nodeCrypto.createCipheriv('aes-128-cbc', Buffer.from(SECRETS.redirectSalt), Buffer.from(SECRETS.redirectIv));
+  c.setAutoPadding(false);
+  const buf = Buffer.from(plain, 'utf8');
+  const padded = Buffer.concat([buf, Buffer.alloc((16 - (buf.length % 16)) % 16)]);
+  return Buffer.concat([c.update(padded), c.final()]).toString('base64url');
+};
+
+await test('redirect with GHI\'s CBC-encrypted order id (as on UAT 7 Dec) → 303 to the order\'s page, ?ref=<our order id>, no status', async () => {
+  const id = await newOrder();
+  const res = await fetch(`${APP}/galaxy-health/payment/return?orderid=${redirectCipher(id)}`, { redirect: 'manual' });
+  eq([res.status, res.headers.get('location')], [303, `${FRONT}?ref=${id}`], 'redirect');
+  const s = await statusOf(id);
+  eq([s.status, Boolean(s.lastEventAt)], ['CREATED', true], 'return recorded, status not set');
+  const rec = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'orders', `${id}.json`), 'utf8'));
+  eq([rec.events.at(-1).via, rec.events.at(-1).scheme, rec.events.at(-1).trusted], ['redirect', 'redirect-aes', false], 'event');
+});
+
+await test('redirect: an encrypted CHARGED replayed beside an order id does not mark it paid', async () => {
+  const id = await newOrder();
+  const res = await fetch(`${APP}/galaxy-health/payment/return?orderid=${redirectCipher(id)}&status=${redirectCipher('CHARGED')}`, { redirect: 'manual' });
+  eq([res.status, res.headers.get('location')], [303, `${FRONT}?ref=${id}`], 'redirect');
+  eq((await statusOf(id)).status, 'CREATED', 'not applied');
+});
+
+await test('callback (Bearer) in the redirect cipher → status applied: one encrypted JSON body, or each field encrypted', async () => {
+  const id = await newOrder();
+  const r = await call('POST', '/galaxy-health/payment/callback', { encData: redirectCipher(JSON.stringify(resultFor(id, 'CHARGED'))) }, { Authorization: `Bearer ${token}` });
+  eq(r.status, 200, 'acknowledged');
+  const s = await statusOf(id);
+  eq([s.status, s.payment.paymentId, s.payment.amount, s.payment.scheme], ['CHARGED', 'PAY-1', '4055.00', 'redirect-aes'], 'whole body');
+  const id2 = await newOrder();
+  await call('POST', '/galaxy-health/payment/callback', { order_id: redirectCipher(id2), status: redirectCipher('AUTHORIZATION_FAILED') }, { Authorization: `Bearer ${token}` });
+  eq((await statusOf(id2)).status, 'AUTHORIZATION_FAILED', 'per field');
+});
+
+await test('without GX_PAYMENT_REDIRECT_SALT the encrypted id only reaches the default page (the behaviour before)', async () => {
+  const saved = config.galaxy.payment.redirectSalt;
+  config.galaxy.payment.redirectSalt = null;
+  try {
+    const id = await newOrder();
+    const cipher = redirectCipher(id);
+    const res = await fetch(`${APP}/galaxy-health/payment/return?orderid=${cipher}`, { redirect: 'manual' });
+    eq([res.status, res.headers.get('location')], [303, `${FRONT}?ref=${cipher}`], 'redirect');
+    eq((await statusOf(id)).lastEventAt, null, 'not matched');
+  } finally {
+    config.galaxy.payment.redirectSalt = saved;
+  }
 });
 
 await test('captures keep no credential values', () => {
@@ -1017,6 +1112,7 @@ await test('no appKey, ops key, private key, PAN, mobile or e-mail was logged', 
   assert(privateKeys.length >= 2, 'no private keys to check the log for');
   for (const [name, value] of [
     ['appKey', SECRETS.appKey], ['ops key', SECRETS.opsKey], ['payment client secret', SECRETS.payClientSecret], ['PAN', PERSON.pan], ['mobile', PERSON.mobile], ['e-mail', PERSON.email],
+    ['second client id', SECRETS.payClientId2], ['second client secret', SECRETS.payClientSecret2], ['redirect salt', SECRETS.redirectSalt], ['redirect IV', SECRETS.redirectIv],
     ['GHI private key', ghiKeys.privateKey.split('\n')[1]],
     ...privateKeys.map((k, i) => [`NovaCred private key ${i}`, k.split('\n')[1]]),
   ]) {
