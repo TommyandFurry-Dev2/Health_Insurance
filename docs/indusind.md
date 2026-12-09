@@ -102,7 +102,7 @@ All names are in `.env.example`; `npm run verify` and the boot report describe t
 | `INDUSIND_PAYMENT_RETURN_URL`, `INDUSIND_KYC_RETURN_URL` | for payment / CKYC | `https://<host>/health/indusind/payment/return` and `…/kyc/return`, with no query string. |
 | `INDUSIND_FRONTEND_RETURN_URL`, `INDUSIND_FRONTEND_KYC_RETURN_URL` | recommended | The website's `/indusind-return` and `/indusind-kyc-return` pages, used when a session named none. |
 | `INDUSIND_FRONTEND_RETURN_ORIGINS` | no | Falls back to `NIVABUPA_FRONTEND_RETURN_ORIGINS`. |
-| `INDUSIND_PINCODE_MASTER_FILE` | for proposals | See below. |
+| `INDUSIND_PINCODE_MASTER_FILE` | for Infinity quotes and all proposals | See below. |
 | `INDUSIND_ENVIRONMENT` | no | `uat` (default) or `production`. Labels stored rows only. |
 | `INDUSIND_DOCUMENT_HOSTS` | no | Default `reliancegeneral.co.in` (the sample DownloadLink's host) plus the API host. |
 | `INDUSIND_STORE_DIR`, `_SESSION_TTL_HOURS`, `_RECHECK_MIN_SECONDS`, `_API_TIMEOUT_MS`, `_DOCUMENT_TIMEOUT_MS`, `_MAX_RETRIES`, `_RETRY_BASE_DELAY_MS`, `_INBOUND_BODY_LIMIT`, `_MAX_DOCUMENT_BYTES`, `_DEBUG` | no | Defaults are in `src/config/defaults.js`. |
@@ -131,10 +131,10 @@ One pincode may have several rows (cities); `GET /indusind/pincode/:pin` returns
 
 Nothing below can be settled from the kit:
 
-1. **Credentials (blocking):** the UAT set received on 3 Dec 2026 passes IndusInd's gateway, but both premium APIs answer "Authentication failed SourceSystemID and AuthorityToken mismatch", even for IndusInd's own sample requests, with either the AuthToken or the SecureAuthToken as `AuthToken`. IndusInd have to enable the UserID/SourceSystemID for Health Infinity 2824 and Health Gain 2888, or send the AuthToken that matches it. Also: what SecureAuthToken is for.
+1. **Credentials:** the UAT set works since IndusInd fixed it (checked 9 Dec 2026: individual and floater premiums for both products, through this service). On 3 Dec the same set was refused with "Authentication failed SourceSystemID and AuthorityToken mismatch". Still to ask: what SecureAuthToken is for, and whether `Branch_Code` "9202" and `ExternalSystemID` "0" (sample values; IndusInd's own working request used "1") are right for our channel.
 2. **Production:** the host and credentials. The kit documents UAT only.
 3. **IP whitelisting:** whether APIM restricts callers by IP, and which IPs to send.
-4. **Pincode / district / city / area masters:** referred to but not supplied.
+4. **Pincode / district / city / area masters (blocking for Health Infinity):** referred to but not supplied. Health Infinity's premium call needs `ClientDetails.StateID` ("Please provide state id"), and its zone, and so its price, follows the City ID: on 9 Dec, Pune's IDs gave zone B (₹7,456), the state ID alone zone A (₹9,320). Without the master the website quotes Health Gain only, which prices from the pincode.
 5. **CoverBenefitsForHealth:** GET or POST, and whether `productcode`/`planId` belong in the query, the body or both.
 6. **ProposalStatus:**
    - the full set of `ProposalStatus` / `PolicyStageStatus` / `SubReason` values, and which mean issued, declined or payment failed. Today, only a non-empty PolicyNumber counts as issued;
