@@ -1103,6 +1103,101 @@ await test('status of an unknown order → 404', async () => {
   eq([r.status, r.json.error.code], [404, 'NOT_FOUND'], 'status/code');
 });
 
+await test('status of something that is not an order reference → 400 INVALID_ORDER_ID', async () => {
+  for (const bad of ['has%20space', '..%2F..%2Forders%2Fx', 'semi%3Bcolon', 'A'.repeat(81)]) {
+    const r = await call('GET', `/galaxy-health/payment/status/${bad}`);
+    eq([r.status, r.json?.error?.code], [400, 'INVALID_ORDER_ID'], bad);
+  }
+});
+
+await test('status of a new order: CREATED, our amount in rupees, no payment, no policy, no events', async () => {
+  const id = await newOrder();
+  const r = await call('GET', `/galaxy-health/payment/status/${id}`);
+  eq([r.status, r.json.ok, r.json.operation], [200, true, 'paymentStatus'], 'envelope');
+  const s = r.json.data;
+  eq(Object.keys(s).sort(), ['amount', 'createdAt', 'expireDateTime', 'lastCallbackAt', 'lastEventAt', 'orderId', 'payment', 'policy', 'proposalNumber', 'status'], 'fields');
+  eq([s.orderId, s.status, s.amount, s.payment, s.policy, s.lastEventAt, s.lastCallbackAt, s.expireDateTime], [id, 'CREATED', 4055, null, null, null, null, '2026-11-26 10:00:00'], 'values');
+  assert(s.proposalNumber && !Number.isNaN(Date.parse(s.createdAt)), 'proposal number and createdAt');
+});
+
+await test('duplicate callbacks: the first CHARGED is kept, each one is recorded with why it changed nothing', async () => {
+  const id = await newOrder();
+  const auth = { Authorization: `Bearer ${token}` };
+  const from = logged.length;
+  eq((await call('POST', '/galaxy-health/payment/callback', resultFor(id, 'CHARGED'), auth)).status, 200, 'first');
+  eq((await call('POST', '/galaxy-health/payment/callback', resultFor(id, 'CHARGED'), auth)).status, 200, 'same again');
+  eq((await call('POST', '/galaxy-health/payment/callback', resultFor(id, 'CHARGED', { payment_id: 'PAY-2' }), auth)).status, 200, 'another payment id');
+  eq((await call('POST', '/galaxy-health/payment/callback', resultFor(id, 'AUTHORIZATION_FAILED'), auth)).status, 200, 'a failure after');
+  const s = await statusOf(id);
+  eq([s.status, s.payment.paymentId, s.policy], ['CHARGED', 'PAY-1', null], 'first payment kept, no policy invented');
+  eq(s.lastCallbackAt, s.lastEventAt, 'lastCallbackAt');
+  const rec = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'orders', `${id}.json`), 'utf8'));
+  eq(rec.events.map((e) => [e.via, e.status, e.applied, e.note ?? null]), [
+    ['callback', 'CHARGED', true, null],
+    ['callback', 'CHARGED', false, 'duplicate'],
+    ['callback', 'CHARGED', false, 'duplicate'],
+    ['callback', 'AUTHORIZATION_FAILED', false, 'already CHARGED'],
+  ], 'events');
+  const lines = logged.slice(from).join('\n');
+  assert(lines.includes('a second CHARGED with a different payment id'), 'different payment id warned');
+  assert(lines.includes('the order is already CHARGED'), 'later failure warned');
+  assert(!lines.includes('PAY-2'), 'a payment id was logged');
+});
+
+await test('callback authentication failure changes nothing on the order', async () => {
+  const id = await newOrder();
+  const [body] = token.split('.');
+  const forged = `${body}.${Buffer.from('y'.repeat(32)).toString('base64url')}`;
+  for (const headers of [{}, { Authorization: `Bearer ${forged}` }, { Authorization: 'Bearer not-a-token' }, { Authorization: `Basic ${Buffer.from(`${SECRETS.payClientId}:${SECRETS.payClientSecret}`).toString('base64')}` }]) {
+    eq((await call('POST', '/galaxy-health/payment/callback', resultFor(id, 'CHARGED'), headers)).status, 401, JSON.stringify(Object.keys(headers)));
+  }
+  const s = await statusOf(id);
+  eq([s.status, s.payment, s.lastEventAt, s.lastCallbackAt], ['CREATED', null, null, null], 'untouched');
+});
+
+await test('an authenticated callback with a status GHI never listed is recorded, not applied', async () => {
+  const id = await newOrder();
+  eq((await call('POST', '/galaxy-health/payment/callback', resultFor(id, 'SUCCESS'), { Authorization: `Bearer ${token}` })).status, 200, 'acknowledged');
+  const s = await statusOf(id);
+  eq([s.status, s.payment], ['CREATED', null], 'not applied');
+  const rec = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'orders', `${id}.json`), 'utf8'));
+  eq([rec.events.at(-1).applied, rec.events.at(-1).note], [false, 'unknown status'], 'event');
+});
+
+await test('a result for an order id this server never created does not touch another order of the same proposal', async () => {
+  const id = await newOrder({ referenceNo: 'Q-SHARED-PROPOSAL' });
+  const r = await call('POST', '/galaxy-health/payment/callback', resultFor('2522260000000000OTHER', 'CHARGED', { proposalNo: 'Q-SHARED-PROPOSAL' }), { Authorization: `Bearer ${token}` });
+  eq(r.status, 200, 'acknowledged (kept for reconciliation)');
+  const s = await statusOf(id);
+  eq([s.status, s.lastEventAt], ['CREATED', null], 'not applied to the proposal\'s order');
+});
+
+await test('a result with no order id is matched by proposal number (the newest order for it)', async () => {
+  const older = await newOrder({ referenceNo: 'Q-PROPOSAL-ONLY' });
+  const newer = await newOrder({ referenceNo: 'Q-PROPOSAL-ONLY' });
+  const { order_id: _omit, ...noOrderId } = resultFor('x', 'PENDING_VBV', { proposalNo: 'Q-PROPOSAL-ONLY' });
+  eq((await call('POST', '/galaxy-health/payment/callback', noOrderId, { Authorization: `Bearer ${token}` })).status, 200, 'acknowledged');
+  eq([(await statusOf(older)).status, (await statusOf(newer)).status], ['CREATED', 'PENDING_VBV'], 'newest order');
+});
+
+await test('a refused callback (400 / 415) is logged with its capture', async () => {
+  const from = logged.length;
+  await fetch(`${APP}/galaxy-health/payment/callback`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+  await fetch(`${APP}/galaxy-health/payment/callback`, { method: 'POST', headers: { 'Content-Type': 'application/xml', Authorization: `Bearer ${token}` }, body: '<x/>' });
+  const lines = logged.slice(from).join('\n');
+  for (const code of ['EMPTY_PAYLOAD', 'UNSUPPORTED_CONTENT_TYPE']) assert(lines.includes(`payment callback refused: ${code}`), `${code} not logged`);
+  assert(/captureFile/.test(lines), 'capture named');
+});
+
+await test('a verified CHARGED sets no policy on the order: status shows policy null (issuance pending)', async () => {
+  const id = await newOrder();
+  await call('POST', '/galaxy-health/payment/callback', envelopeOf(resultFor(id, 'CHARGED')), { Authorization: `Bearer ${token}` });
+  const s = await statusOf(id);
+  eq([s.status, s.policy], ['CHARGED', null], 'status');
+  const rec = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'orders', `${id}.json`), 'utf8'));
+  assert(!('policy' in rec), 'a policy was written to the order');
+});
+
 // ═════════════════════════════════════════════════════════════════════════════
 heading('L. Logging never leaks a credential or personal data');
 

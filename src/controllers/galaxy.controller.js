@@ -180,6 +180,9 @@ export function paymentBodyError(err, req, res, next) {
 
 // GET /galaxy-health/payment/status/:orderId — the order's state for /galaxy-return.
 export function paymentStatus(req, res) {
+  if (!galaxyPayment.isValidOrderId(req.params.orderId)) {
+    return res.status(400).json({ ok: false, error: { code: 'INVALID_ORDER_ID', message: 'That is not a Galaxy Health order reference.', provider: GALAXY_PROVIDER, details: null } });
+  }
   const data = galaxyPayment.paymentStatus(req.params.orderId);
   if (!data) {
     return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'No Galaxy Health order with that reference on this server.', provider: GALAXY_PROVIDER, details: null } });

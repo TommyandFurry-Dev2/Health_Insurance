@@ -217,7 +217,16 @@ export function hasValidToken(req, now = Date.now()) {
 
 // ── Order records ───────────────────────────────────────────────────────────
 
-const safeName = (id) => (/^[A-Za-z0-9_-]{1,80}$/.test(String(id)) ? String(id) : crypto.createHash('sha256').update(String(id)).digest('hex'));
+// GHI's order ids are letters and digits (e.g. 2522260000000000ABCDE); our own test
+// orders add "-" and "_". Anything else is not an order reference.
+const ORDER_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+
+/** True when `orderId` has the shape of an order reference (it may still name no order). */
+export function isValidOrderId(orderId) {
+  return typeof orderId === 'string' && ORDER_ID_RE.test(orderId);
+}
+
+const safeName = (id) => (ORDER_ID_RE.test(String(id)) ? String(id) : crypto.createHash('sha256').update(String(id)).digest('hex'));
 
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -240,10 +249,15 @@ function saveOrder(order) {
   return order;
 }
 
-/** The order a result names: by order_id, else the newest order for its proposal number. */
+/**
+ * The order a result names: by its order id. Only a result that carries no
+ * order id is matched by proposal number (the newest order for it). An order id
+ * this server never created matches nothing, even beside a known proposal
+ * number: GHI's result for another order (an older one, or one created by
+ * another backend) must not change this one.
+ */
 function findOrder({ orderId, proposalNo }) {
-  const byId = getOrder(orderId);
-  if (byId) return byId;
+  if (orderId) return getOrder(orderId);
   if (!proposalNo) return null;
   let files = [];
   try { files = fs.readdirSync(dir('orders')).filter((f) => f.endsWith('.json')); } catch { return null; }
@@ -520,24 +534,56 @@ function openRedirectFields(sources, textBody) {
 const KNOWN_STATUSES = new Set(Object.values(GALAXY_PAYMENT_STATUS).filter((s) => s !== GALAXY_PAYMENT_STATUS.CREATED));
 
 /**
+ * Why a result does not change its order's status, or null when it does. Kept
+ * on the order's event, so a result that changed nothing still says why.
+ *
+ *   unverified       a redirect that was not decrypted with a verifiable scheme:
+ *                    it routes the buyer only (a browser can be made to send anything)
+ *   no status        nothing to apply
+ *   unknown status   not one of GHI's four (CHARGED, PENDING_VBV,
+ *                    AUTHENTICATION_FAILED, AUTHORIZATION_FAILED); never guessed
+ *   duplicate        the status the order already has: the first result's
+ *                    payment details are kept (a repeated callback)
+ *   already CHARGED  a later result never overwrites a payment
+ */
+function skipReason(order, status, trusted) {
+  if (!trusted) return 'unverified';
+  if (!status) return 'no status';
+  if (!KNOWN_STATUSES.has(status)) return 'unknown status';
+  if (order.status === status) return 'duplicate';
+  if (order.status === GALAXY_PAYMENT_STATUS.CHARGED) return 'already CHARGED';
+  return null;
+}
+
+/**
  * Applies an opened result to its order. `trusted`: decrypted, or plain on
  * the token-authenticated callback. A redirect's plain fields only route the
- * buyer. A CHARGED status is never overwritten by a later failure.
+ * buyer. A CHARGED status is never overwritten by a later result, and a
+ * repeated result changes nothing but the event list.
  */
 function apply(opened, { via, trusted, captureFile }) {
   const { fields } = opened;
   const order = fields ? findOrder({ orderId: fields.orderId, proposalNo: fields.proposalNo }) : null;
   if (!order) return null;
   const status = String(fields.status || '').toUpperCase();
-  const event = { at: new Date().toISOString(), via, scheme: opened.scheme, trusted, status: status || null, captureFile };
+  const skipped = skipReason(order, status, trusted);
+  const event = {
+    at: new Date().toISOString(), via, scheme: opened.scheme, trusted, status: status || null,
+    applied: !skipped, ...(skipped ? { note: skipped } : {}), captureFile,
+  };
   const updated = { ...order, events: [...(order.events || []), event].slice(-50) };
-  if (trusted && KNOWN_STATUSES.has(status) && order.status !== GALAXY_PAYMENT_STATUS.CHARGED) {
+  if (!skipped) {
     updated.status = status;
     updated.payment = {
       paymentId: fields.paymentId, bankRefNo: fields.bankRefNo, amount: fields.amount, currency: fields.currency,
       datetime: fields.datetime, via, scheme: opened.scheme, receivedAt: event.at,
     };
     void observe({ apiName: GALAXY_RESULT, responsePayload: { orderId: order.orderId, status } });
+  } else if (skipped === 'already CHARGED') {
+    logger.warn('payment result ignored: the order is already CHARGED', { orderId: order.orderId, status, via, captureFile });
+  } else if (skipped === 'duplicate' && status === GALAXY_PAYMENT_STATUS.CHARGED
+    && fields.paymentId && order.payment?.paymentId && fields.paymentId !== order.payment.paymentId) {
+    logger.warn('payment result ignored: a second CHARGED with a different payment id (check with GHI)', { orderId: order.orderId, via, captureFile });
   }
   return saveOrder(updated);
 }
@@ -570,23 +616,29 @@ export function receiveCallback(req) {
     throw refused(401, 'UNAUTHORIZED', 'A valid Bearer token from the token API is required.', captureFile);
   }
   const hasQuery = Object.keys(req.query || {}).length > 0;
+  // Each refusal is logged with its capture, so a callback GHI say they sent can be found.
+  const refuse = (status, code, message) => {
+    logger.warn(`payment callback refused: ${code}`, { contentType: info.type || null, bodyBytes: info.raw ? info.raw.length : 0, captureFile });
+    return refused(status, code, message, captureFile);
+  };
   if (info.problem === 'empty' && !hasQuery) {
-    throw refused(400, 'EMPTY_PAYLOAD', 'The callback has no body and no query parameters.', captureFile);
+    throw refuse(400, 'EMPTY_PAYLOAD', 'The callback has no body and no query parameters.');
   }
   if (info.problem === 'malformed-json') {
-    throw refused(400, 'MALFORMED_JSON', 'The body is declared as JSON but is not valid JSON.', captureFile);
+    throw refuse(400, 'MALFORMED_JSON', 'The body is declared as JSON but is not valid JSON.');
   }
   if (info.problem === 'unsupported-content-type') {
-    throw refused(415, 'UNSUPPORTED_CONTENT_TYPE',
-      `Content-Type "${info.type || '(none)'}" is not read here. Send application/json, application/x-www-form-urlencoded or text/plain.`, captureFile);
+    throw refuse(415, 'UNSUPPORTED_CONTENT_TYPE',
+      `Content-Type "${info.type || '(none)'}" is not read here. Send application/json, application/x-www-form-urlencoded or text/plain.`);
   }
   const opened = openResult(req, info);
   const trusted = opened.verified || opened.fields !== null;
   const order = apply(opened, { via: 'callback', trusted, captureFile });
+  const event = order?.events?.[order.events.length - 1] || null;
   const log = order ? logger.info : logger.warn;
   log(order ? 'payment callback received' : 'payment callback received but not matched to an order (kept for reconciliation)', {
     scheme: opened.scheme, orderId: opened.fields?.orderId || null, status: opened.fields?.status || null,
-    matchedOrder: Boolean(order), captureFile,
+    matchedOrder: Boolean(order), applied: Boolean(event?.applied), note: event?.note || null, captureFile,
   });
   return { status: 'SUCCESS', message: 'Received' };
 }
@@ -633,16 +685,57 @@ export function noteUnreadBody(via, req, error) {
   });
 }
 
-/** What the SPA's /galaxy-return page may read: the order's state, no personal data. */
+/** Rupees from the paise createOrder was sent (our own amount: its unit is known). */
+const rupeesOf = (paise) => {
+  const n = Number(paise);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) / 100 : null;
+};
+
+/** When the order last heard anything (`via` omitted), or last heard on that route. */
+const lastAt = (order, via) => {
+  const events = order.events || [];
+  for (let i = events.length - 1; i >= 0; i -= 1) if (!via || events[i].via === via) return events[i].at || null;
+  return null;
+};
+
+/**
+ * The order's issued policy, from what has been recorded on the order as
+ * `policy` — never derived from the payment. NOTHING records it yet: GHI have
+ * given no way to learn the policy number after CHARGED (no policy callback
+ * specification, no policy or status API; docs/galaxy.md, open items). So this
+ * is null for every order until that exists.
+ */
+function policyOf(order) {
+  const p = order.policy;
+  if (!p || typeof p.policyNumber !== 'string' || !p.policyNumber.trim()) return null;
+  return { policyNumber: p.policyNumber.trim(), startDate: p.startDate || null, endDate: p.endDate || null, issuedAt: p.issuedAt || null };
+}
+
+/**
+ * What the SPA's /galaxy-return page may read: the order's state, no personal
+ * data. Null for an unknown order. `status` is CREATED until a verified result
+ * (the token-authenticated callback, or a decrypted envelope) sets GHI's own.
+ *
+ *   amount          the amount the order was created for, in rupees (ours)
+ *   payment         the result that set `status`, as GHI sent it (null until one did)
+ *   policy          null until an issued policy is recorded (see policyOf)
+ *   lastEventAt     the last callback or redirect seen for the order
+ *   lastCallbackAt  the last callback seen for it (applied or not)
+ */
 export function paymentStatus(orderId) {
+  if (!isValidOrderId(orderId)) return null;
   const order = getOrder(orderId);
   if (!order) return null;
   return {
     orderId: order.orderId,
-    proposalNumber: order.proposalNumber,
+    proposalNumber: order.proposalNumber || null,
     status: order.status,
-    payment: order.payment,
-    lastEventAt: order.events?.length ? order.events[order.events.length - 1].at : null,
-    createdAt: order.createdAt,
+    amount: rupeesOf(order.amountPaise),
+    payment: order.payment || null,
+    policy: policyOf(order),
+    createdAt: order.createdAt || null,
+    expireDateTime: order.expireDateTime || null,
+    lastEventAt: lastAt(order),
+    lastCallbackAt: lastAt(order, 'callback'),
   };
 }

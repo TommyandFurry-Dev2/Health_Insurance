@@ -35,11 +35,16 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
 | Token API | `POST https://healthinsurance.tommyandfurry.com/health/galaxy-health/payment/token` | `{clientId, clientSecret}` or `{email, password}` (or Basic, or a form) → `{access_token, token_type:"Bearer", expires_in:3600}`. Each value may be sent plain or B64(ROT47(B64(value))) encoded, GHI's GH-CLIENT-CONTEXT transform. The credentials are `GX_PAYMENT_CLIENT_ID` / `GX_PAYMENT_CLIENT_SECRET`; since 27 Nov 2026 they are the UAT pair GHI gave us. |
 
 - The SPA sends `frontendReturnUrl` (its `/galaxy-return` page) with createOrder. It's checked against the allowed origins, kept with the order in `data/galaxy-payments/orders` (git-ignored) and never sent to GHI.
-- GHI haven't documented the result's parameter names, method or encryption, so every redirect and callback is **captured as received** in `data/galaxy-payments/captures`. Credential values aren't kept; only the last 500 captures are. Each one is opened with three schemes in turn:
+- GHI haven't documented the callback's parameter names, method or encryption, so every redirect and callback is **captured as received** in `data/galaxy-payments/captures`. Credential values aren't kept; only the last 500 captures are. Each one is opened with four schemes in turn:
   1. GHI's API envelope (`encryptedData` + `apiKey` wrapped with our public key + `checkSum`);
   2. a static AES key, if GHI issue one (`GX_PAYMENT_AES_KEY`);
-  3. plain fields.
-- A status is applied only when the result was decrypted or arrived on the token-authenticated callback. A redirect's plain fields only route the buyer, and CHARGED is never overwritten.
+  3. GHI's redirect cipher (`GX_PAYMENT_REDIRECT_SALT` / `_IV`, GHI's mail of 7 Dec 2026). Fixed key and IV, so replayable: on a redirect it routes the buyer and sets no status;
+  4. plain fields.
+- A status is applied only when the result was decrypted with a verifiable scheme (1, 2) or arrived on the token-authenticated callback. A redirect's plain or redirect-cipher fields only route the buyer.
+- Only GHI's four statuses are applied: CHARGED, PENDING_VBV, AUTHENTICATION_FAILED, AUTHORIZATION_FAILED. Any other value is recorded and changes nothing; it is never mapped to one of them.
+- A result is matched to an order by its order id. Only a result with **no** order id is matched by proposal number (the newest order for it). An order id this server never created matches nothing: it is captured and logged as "not matched", and no other order of the same proposal changes.
+- Every matched result is recorded on the order (`events`, the last 50) with `applied` and, when it changed nothing, a `note`: `unverified`, `no status`, `unknown status`, `duplicate` (the status the order already has: the first result's payment details are kept) or `already CHARGED` (a later result never overwrites a payment; logged as a warning, as is a second CHARGED with a different payment id). Repeated callbacks are therefore safe.
+- Refused callbacks (401, 400, 415) are logged with their capture file.
 - **Bodies are read raw.** On the callback and redirect, every body is read as raw bytes first, so it is captured byte for byte before anything is decided about it. It is then decoded by its declared Content-Type: `application/json`, `application/x-www-form-urlencoded` or `text/*`.
 - **The callback answers:**
 
@@ -56,8 +61,11 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
 
   Errors are `{ok:false, error:{code, message, details:{stored, reference}}}`. A 200 means stored and readable, not that the status was applied: that needs GHI's format, and an unmatched result is logged as a warning.
 - **The redirect never refuses.** Any body sends the buyer on (303). With no `/galaxy-return` page known, the buyer gets a neutral page that claims no payment outcome. That happens when the order wasn't matched and `GX_PAYMENT_FRONTEND_RETURN_URL` is unset, or isn't an allowed origin's `/galaxy-return` page.
-- `GET /galaxy-health/payment/status/:orderId` is what `/galaxy-return` reads: CREATED until GHI's result arrives, then CHARGED / PENDING_VBV / AUTHENTICATION_FAILED / AUTHORIZATION_FAILED.
-- Once GHI confirm the format, read a real capture and tighten `openResult` in `services/galaxyPayment.service.js` to that one scheme.
+- `GET /galaxy-health/payment/status/:orderId` is what `/galaxy-return` reads, by GHI's order id (the page's `?ref=`). No personal data, no login.
+  - 400 `INVALID_ORDER_ID`: not letters, digits, `-` or `_` (1–80 characters). 404 `NOT_FOUND`: no such order on this server.
+  - 200 `data`: `orderId`, `proposalNumber`, `status` (CREATED until a verified result, then GHI's own), `amount` (the order's own amount in rupees, from createOrder's paise), `payment` (the result that set the status, as GHI sent it, or null), `policy` (always null today, see below), `createdAt`, `expireDateTime`, `lastEventAt` (last callback or redirect), `lastCallbackAt`.
+  - `policy` is `{policyNumber, startDate, endDate, issuedAt}` only once an issued policy is recorded on the order. **Nothing records one yet**: GHI have given no way to learn the policy number after CHARGED (open item 6). It is never derived from the payment. Until then a CHARGED order is "paid, policy issuance pending", and My Policies holds it as paid without sending it (it lists only policies with a number).
+- Once GHI confirm the callback format, read a real capture and tighten `openResult` in `services/galaxyPayment.service.js` to that one scheme.
 
 ## The daily key (read before running anything)
 
@@ -112,5 +120,6 @@ It is information only: nothing is refused on it.
 2. Our own branch and fulfiller codes. UAT accepts GHI's samples, 33501 / TRICHY3 / GHI00567.
 3. The benefits-list size limit.
 4. Member-level premium 4,785 against policy-level 4,055.
-5. Our payment redirect URL and how to decrypt its fields. Until then the SPA cannot confirm a payment.
-6. How we get the policy number after `CHARGED`.
+5. The payment **callback**: whether GHI sent one for the three UAT orders paid on 7 and 9 Dec 2026 (order ids shared with GHI directly, not here: this repo is public; all still CREATED on 9 Dec 2026) and what answer they got; then a real sample: method, headers, Content-Type, field names, encryption, and the exact status values. (The redirect is solved: since 7 Dec it decrypts to our order id, but it carries no status, so it cannot confirm a payment.)
+6. How we get the policy number after `CHARGED`: a policy/proposal callback specification, a policy or proposal status API, or confirmation that `searchDocument` / `downloadDocument` return the issued policy schedule (and with which search fields). Nothing in GHI's spec pack covers it, so nothing here issues, fetches or records a policy.
+7. Whether the result's `amount` is in rupees or paise. It is shown as received and never compared with the order's amount until GHI say.
