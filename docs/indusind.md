@@ -1,6 +1,6 @@
 # IndusInd General — Health Infinity (2824), Health Gain (2888)
 
-Built from IndusInd's integration kit (`IndusInd_Health_Integration.zip`, received December 2026). The kit documents IndusInd's "SmartZone" APIs behind Azure API Management on one host, `https://api.brobotinsurance.com`, which it calls UAT. **No call has been made to IndusInd yet.** The kit masks every credential (`XXXXXX`), so everything here has been tested only against a local mock that answers in the shapes of the kit's own samples (`npm run test:indusind`).
+Built from IndusInd's integration kit (`IndusInd_Health_Integration.zip`, received December 2026). The kit documents IndusInd's "SmartZone" APIs behind Azure API Management on one host, `https://api.brobotinsurance.com`, which it calls UAT. The kit masks every credential (`XXXXXX`); the UAT set came separately. `npm run test:indusind` tests this service offline against a local mock in the kit's sample shapes; what has been checked against IndusInd's UAT is under [UAT results](#uat-results-9-dec-2026).
 
 | Product | Code | Plans |
 |---|---|---|
@@ -89,6 +89,26 @@ ProposalNos are sequential (`R` + 11 digits), so they are easy to guess. The web
     indusind: ({ policyNumber }) => indusindApi.fetchPolicyPdf(policyNumber),
     ```
 
+## UAT results (9 Dec 2026)
+
+Checked live against IndusInd's UAT, through this service, with the website's own request bodies (made-up people):
+
+| Call | Result |
+|---|---|
+| Health Infinity premium | Works, individual and floater. The website's body for the same person as IndusInd's own working request (Pune 411004, ₹10 lakh) priced identically: ₹5,356, basic ₹7,418, zone B. |
+| Health Gain premium | Works for ₹10 lakh and above. ₹3 lakh is refused ("Please enter valid Sum Insured") and ₹5 lakh too ("Proposal cannot be completed Online for Sum insured 5 lakhs"), so the website quotes ₹10 lakh when no cover is picked. |
+| Health Infinity proposal | Works: proposal R09122601976 created (₹7,083). |
+| Health Gain proposal | Works: proposal R09122602007 created (₹8,941). |
+| Verify_CKYC_Details | Answers. A made-up PAN isn't verified and comes back with IndusInd's document-upload page, which the website offers. |
+| Payment page, ProposalStatus, DownloadScheduleLink | Not yet called: they need a proposal with verified KYC. |
+
+What IndusInd's UAT turned out to need beyond the kit's mandatory-field sheets (the website sends all of it):
+- **Every call:** `Policy.Branch_Code`. The website sends `ExternalSystemID` "1", as IndusInd's working request does; "0" (the kit's samples) also works.
+- **Infinity premium:** `ClientDetails` `MaritalStatusID`, `Nationality`, `OccupationID` and `StateID`; `lstChargeableAddonsHI`; `PreviousInsuranceDetails`. The zone, and so the price, follows the **pincode**: the StateID must be there, but its value doesn't change the price (Mumbai priced zone A with Maharashtra's or Gujarat's ID; Pune zone B with the state alone or with its full IDs). So the website sends the PIN's India Post state until the pincode master arrives.
+- **Gain premium:** `RiskDetails.HealtExtension` and `PolicyDiscount`. It prices from the pincode alone.
+- **Both proposals:** IndusInd's `StateID`, `DistrictID` and `CityID` ("Communication CityID Mandatory", "Customer District is required"), which only the pincode master gives, and `ClientDetails.AnnualIncome` (Infinity: "Customer Annual Income is required"; the website asks for it). IndusInd also refuse a sequential mobile number such as 9876543210.
+- **Gain proposal:** "IsChecked is mandatory" is satisfied by `PermanentAddress.IsPermanentSameasCommAddr` together with `NomineeAddress.IsNomineeSameasCommAddr` (present, whatever their value), then each insured's `Nationality` ("Nationality is mandatory at insured"). The website sends "true" for both flags, since both addresses are the communication address, and `Nationality` "1" with `CountryofResidence` "2", as every Gain sample does.
+
 ## Configuration
 
 All names are in `.env.example`; `npm run verify` and the boot report describe them without printing values.
@@ -102,7 +122,7 @@ All names are in `.env.example`; `npm run verify` and the boot report describe t
 | `INDUSIND_PAYMENT_RETURN_URL`, `INDUSIND_KYC_RETURN_URL` | for payment / CKYC | `https://<host>/health/indusind/payment/return` and `…/kyc/return`, with no query string. |
 | `INDUSIND_FRONTEND_RETURN_URL`, `INDUSIND_FRONTEND_KYC_RETURN_URL` | recommended | The website's `/indusind-return` and `/indusind-kyc-return` pages, used when a session named none. |
 | `INDUSIND_FRONTEND_RETURN_ORIGINS` | no | Falls back to `NIVABUPA_FRONTEND_RETURN_ORIGINS`. |
-| `INDUSIND_PINCODE_MASTER_FILE` | for Infinity quotes and all proposals | See below. |
+| `INDUSIND_PINCODE_MASTER_FILE` | for proposals | See below. Quotes don't need it. |
 | `INDUSIND_ENVIRONMENT` | no | `uat` (default) or `production`. Labels stored rows only. |
 | `INDUSIND_DOCUMENT_HOSTS` | no | Default `reliancegeneral.co.in` (the sample DownloadLink's host) plus the API host. |
 | `INDUSIND_STORE_DIR`, `_SESSION_TTL_HOURS`, `_RECHECK_MIN_SECONDS`, `_API_TIMEOUT_MS`, `_DOCUMENT_TIMEOUT_MS`, `_MAX_RETRIES`, `_RETRY_BASE_DELAY_MS`, `_INBOUND_BODY_LIMIT`, `_MAX_DOCUMENT_BYTES`, `_DEBUG` | no | Defaults are in `src/config/defaults.js`. |
@@ -131,10 +151,10 @@ One pincode may have several rows (cities); `GET /indusind/pincode/:pin` returns
 
 Nothing below can be settled from the kit:
 
-1. **Credentials:** the UAT set works since IndusInd fixed it (checked 9 Dec 2026: individual and floater premiums for both products, through this service). On 3 Dec the same set was refused with "Authentication failed SourceSystemID and AuthorityToken mismatch". Still to ask: what SecureAuthToken is for, and whether `Branch_Code` "9202" and `ExternalSystemID` "0" (sample values; IndusInd's own working request used "1") are right for our channel.
+1. **Credentials:** the UAT set works since IndusInd fixed it (checked 9 Dec 2026: individual and floater premiums for both products, through this service). On 3 Dec the same set was refused with "Authentication failed SourceSystemID and AuthorityToken mismatch". Still to ask: what SecureAuthToken is for, and whether `Branch_Code` "9202" and `ExternalSystemID` "1" (from IndusInd's working request; the kit's samples send "0", which also works) are right for our channel.
 2. **Production:** the host and credentials. The kit documents UAT only.
 3. **IP whitelisting:** whether APIM restricts callers by IP, and which IPs to send.
-4. **Pincode / district / city / area masters (blocking for Health Infinity):** referred to but not supplied. Health Infinity's premium call needs `ClientDetails.StateID` ("Please provide state id"), and its zone, and so its price, follows the City ID: on 9 Dec, Pune's IDs gave zone B (₹7,456), the state ID alone zone A (₹9,320). Without the master the website quotes Health Gain only, which prices from the pincode.
+4. **Pincode / district / city / area masters (blocking for every proposal):** referred to but not supplied. Both proposals need IndusInd's District and City IDs. Quotes don't: Infinity's StateID can come from the PIN's India Post range (the price follows the pincode), and Gain needs none.
 5. **CoverBenefitsForHealth:** GET or POST, and whether `productcode`/`planId` belong in the query, the body or both.
 6. **ProposalStatus:**
    - the full set of `ProposalStatus` / `PolicyStageStatus` / `SubReason` values, and which mean issued, declined or payment failed. Today, only a non-empty PolicyNumber counts as issued;
@@ -150,4 +170,8 @@ Nothing below can be settled from the kit:
     - `ClientDetails.FirstName` (field catalogue) vs `ForeName` / `MidName` (JSON samples). Send both until IndusInd confirm;
     - `Email` vs `EmailID`;
     - the PED / medical-question fields differ between the Infinity and Gain sheets;
-    - `Branch_Code` and `ExternalSystemID` values for our channel.
+    - `Branch_Code` and `ExternalSystemID` values for our channel;
+    - Gain's undocumented proposal fields: what `IsChecked` refers to (the two address flags satisfy it), and the codes behind the insured's `Nationality` "1" and `CountryofResidence` "2".
+12. **Health Gain Plus (₹3 and ₹5 lakh):** refused online in UAT. Is that our channel's setting, or the product's?
+13. **A UAT test identity for CKYC** (PAN, date of birth) that CKYC verifies, to test the proposal, payment and issuance through the website.
+14. **Free add-on:** the website now sends "More Time" (1), as IndusInd's working request does; the kit's samples send "More Global" (3). Which one should a quote carry by default?
