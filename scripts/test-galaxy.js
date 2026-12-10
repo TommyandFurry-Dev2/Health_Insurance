@@ -31,6 +31,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import nodeCrypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 // ── 1. GHI's keypair and the mock gateway (before any config is read) ───────
 
@@ -1196,6 +1198,279 @@ await test('a verified CHARGED sets no policy on the order: status shows policy 
   eq([s.status, s.policy], ['CHARGED', null], 'status');
   const rec = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'orders', `${id}.json`), 'utf8'));
   assert(!('policy' in rec), 'a policy was written to the order');
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+heading('R. GHI\'s Collection callback (SUCCESS), and replaying stored callbacks');
+
+// The body GHI's callback sent on UAT (9 Dec 2026 15:23 IST, Java-http-client,
+// application/json), byte for byte. Only the order id and proposal number are
+// placeholders: this repository is public.
+const GHI_UAT_CALLBACK = '{"functionCode":"Collection","channelId":"2522","orderId":"__ORDER_ID__","amount":336900,"currency":"INR","status":"SUCCESS","paymentDate":"2026-12-09 15:22:36","paymentType":"DEBITCARD","pgName":"GHI_UAT_BILLDESK","refNo":"__REF_NO__","bankReferenceNo":"ABC123"}';
+const ghiCallback = (orderId, refNo, edit = (s) => s) => edit(GHI_UAT_CALLBACK.replace('__ORDER_ID__', orderId).replace('__REF_NO__', refNo));
+const postCallback = (raw, headers = { Authorization: `Bearer ${token}` }) => fetch(`${APP}/galaxy-health/payment/callback`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: raw,
+});
+const orderPath = (id) => path.join(PAY_DIR, 'orders', `${id}.json`);
+const orderRec = (id) => JSON.parse(fs.readFileSync(orderPath(id), 'utf8'));
+let collectionSeq = 0;
+/** An order like the UAT ones: Rs 3,369, so createOrder's txnAmount is 336900 paise. */
+const paidOrder = async () => {
+  collectionSeq += 1;
+  const ref = `Q-COLLECTION-${collectionSeq}`;
+  return { id: await newOrder({ txnAmount: '336900', referenceNo: ref }), ref };
+};
+/** Posts each body to one order and returns each event's note; the order stays CREATED. */
+const notesFor = async (id, bodies) => {
+  const notes = [];
+  for (const raw of bodies) {
+    // eslint-disable-next-line no-await-in-loop
+    eq((await postCallback(raw)).status, 200, 'acknowledged');
+    notes.push(orderRec(id).events.at(-1).note);
+  }
+  eq([(await statusOf(id)).status, (await statusOf(id)).payment], ['CREATED', null], 'not applied');
+  return notes;
+};
+
+await test('GHI\'s exact UAT callback (Collection, status SUCCESS, amount in paise) → CHARGED; the reply is unchanged', async () => {
+  const { id, ref } = await paidOrder();
+  const res = await postCallback(ghiCallback(id, ref));
+  eq([res.status, await res.json()], [200, { status: 'SUCCESS', message: 'Received' }], 'reply');
+  const s = await statusOf(id);
+  eq([s.status, s.amount], ['CHARGED', 3369], 'status');
+  const { receivedAt, ...payment } = s.payment;
+  eq(payment, {
+    ghiStatus: 'SUCCESS', paymentId: null, bankRefNo: 'ABC123', amount: '336900', amountUnit: 'paise', currency: 'INR',
+    datetime: '2026-12-09 15:22:36', paymentType: 'DEBITCARD', pgName: 'GHI_UAT_BILLDESK', functionCode: 'Collection', channelId: '2522',
+    via: 'callback', scheme: 'plain',
+  }, 'payment');
+  assert(receivedAt === s.lastCallbackAt, 'receivedAt is the callback\'s time');
+  const ev = orderRec(id).events.at(-1);
+  eq([ev.via, ev.trusted, ev.status, ev.applied, ev.appliedAs, ev.note], ['callback', true, 'SUCCESS', true, 'CHARGED', undefined], 'event');
+});
+
+await test('Collection SUCCESS with another amount → recorded, not applied (336800, "3369.00" in rupees, 3369, missing)', async () => {
+  const { id, ref } = await paidOrder();
+  const from = logged.length;
+  const notes = await notesFor(id, [
+    ghiCallback(id, ref, (s) => s.replace('"amount":336900', '"amount":336800')),
+    ghiCallback(id, ref, (s) => s.replace('"amount":336900', '"amount":"3369.00"')),
+    ghiCallback(id, ref, (s) => s.replace('"amount":336900', '"amount":3369')),
+    ghiCallback(id, ref, (s) => s.replace('"amount":336900,', '')),
+  ]);
+  eq(notes, ['amount mismatch', 'amount mismatch', 'amount mismatch', 'amount missing'], 'notes');
+  const warn = logged.slice(from).find((l) => l.includes('payment SUCCESS not applied: amount mismatch'));
+  assert(warn && warn.includes('"expectedPaise":336900') && warn.includes('"receivedAmount":"336800"'), `warning: ${warn}`);
+});
+
+await test('Collection SUCCESS with another refNo, or none → recorded, not applied', async () => {
+  const { id, ref } = await paidOrder();
+  const notes = await notesFor(id, [
+    ghiCallback(id, ref, (s) => s.replace(`"refNo":"${ref}"`, '"refNo":"Q-ANOTHER-PROPOSAL"')),
+    ghiCallback(id, ref, (s) => s.replace(`"refNo":"${ref}",`, '')),
+  ]);
+  eq(notes, ['proposal number mismatch', 'proposal number missing'], 'notes');
+});
+
+await test('Collection SUCCESS in another currency, or with no order id → recorded, not applied', async () => {
+  const { id, ref } = await paidOrder();
+  eq(await notesFor(id, [ghiCallback(id, ref, (s) => s.replace('"currency":"INR"', '"currency":"USD"'))]), ['currency mismatch'], 'currency');
+  // No order id: matched by the proposal number (findOrder), and still refused.
+  eq(await notesFor(id, [ghiCallback(id, ref, (s) => s.replace(`"orderId":"${id}",`, ''))]), ['order id missing'], 'no order id');
+});
+
+await test('a Collection status GHI have not documented (FAILED, PENDING, CHARGED) → recorded, never applied', async () => {
+  const { id, ref } = await paidOrder();
+  const notes = await notesFor(id, ['FAILED', 'PENDING', 'CHARGED'].map((st) => ghiCallback(id, ref, (s) => s.replace('"status":"SUCCESS"', `"status":"${st}"`))));
+  eq(notes, ['unknown status', 'unknown status', 'unknown status'], 'notes');
+  eq(orderRec(id).events.map((e) => e.status), ['FAILED', 'PENDING', 'CHARGED'], 'recorded as sent');
+});
+
+await test('SUCCESS through the redirect never marks the order paid (plain query, per-field cipher, whole-body cipher, POSTed body)', async () => {
+  const { id, ref } = await paidOrder();
+  const ret = (qs, init = {}) => fetch(`${APP}/galaxy-health/payment/return${qs}`, { redirect: 'manual', ...init });
+  const plain = new URLSearchParams({ functionCode: 'Collection', orderId: id, amount: '336900', currency: 'INR', status: 'SUCCESS', refNo: ref });
+  const perField = new URLSearchParams({ order_id: redirectCipher(id), status: redirectCipher('SUCCESS'), proposalNo: redirectCipher(ref), amount: redirectCipher('336900'), currency: redirectCipher('INR') });
+  for (const [label, res] of [
+    ['plain query', await ret(`?${plain}`)],
+    ['per-field cipher', await ret(`?${perField}`)],
+    ['whole body in the cipher', await ret(`?encData=${redirectCipher(ghiCallback(id, ref))}`)],
+    ['GHI\'s body POSTed by a browser', await ret('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ghiCallback(id, ref) })],
+  ]) {
+    eq([res.status, res.headers.get('location')], [303, `${FRONT}?ref=${id}`], `${label}: buyer sent on`);
+    const ev = orderRec(id).events.at(-1);
+    eq([ev.via, ev.trusted, ev.applied, ev.note], ['redirect', false, false, 'unverified'], `${label}: event`);
+  }
+  eq([(await statusOf(id)).status, (await statusOf(id)).payment], ['CREATED', null], 'still CREATED');
+});
+
+await test('GHI\'s exact body without a valid Bearer token → 401, the order untouched', async () => {
+  const { id, ref } = await paidOrder();
+  for (const headers of [{}, { Authorization: 'Bearer not-a-token' }]) {
+    eq((await postCallback(ghiCallback(id, ref), headers)).status, 401, JSON.stringify(headers));
+  }
+  const s = await statusOf(id);
+  eq([s.status, s.lastEventAt], ['CREATED', null], 'untouched');
+});
+
+await test('GHI\'s callback sent twice → the second is a duplicate: the first payment details are kept', async () => {
+  const { id, ref } = await paidOrder();
+  await postCallback(ghiCallback(id, ref));
+  const first = (await statusOf(id)).payment;
+  eq((await postCallback(ghiCallback(id, ref, (s) => s.replace('"bankReferenceNo":"ABC123"', '"bankReferenceNo":"XYZ999"')))).status, 200, 'acknowledged');
+  const s = await statusOf(id);
+  eq([s.status, s.payment], ['CHARGED', first], 'first kept');
+  eq([orderRec(id).events.at(-1).applied, orderRec(id).events.at(-1).note], [false, 'duplicate'], 'event');
+});
+
+// ── Replay: what the server holds for the 7-9 Dec orders ──
+// An order whose callback came in authenticated (trusted event) but was not
+// applied, and its capture, in the exact shapes the server wrote on 9 Dec.
+const payments = await import('../src/services/galaxyPayment.service.js');
+const CAPTURES = path.join(PAY_DIR, 'captures');
+let storedSeq = 0;
+const captureName = (kind) => {
+  storedSeq += 1;
+  return `2026-12-09T09-53-${String(10 + storedSeq).padStart(2, '0')}-684Z-${kind}-${nodeCrypto.randomBytes(3).toString('hex')}.json`;
+};
+const writeCapture = (name, record) => {
+  fs.mkdirSync(CAPTURES, { recursive: true });
+  fs.writeFileSync(path.join(CAPTURES, name), `${JSON.stringify(record, null, 2)}\n`);
+};
+const callbackCapture = (raw) => ({
+  at: '2026-12-09T09:53:12.684Z', via: 'callback', method: 'POST', path: '/health/galaxy-health/payment/callback', query: {},
+  headers: { 'content-type': 'application/json', 'user-agent': 'Java-http-client/21.0.4', 'x-forwarded-for': null, referer: null, authorization: 'Bearer (213 chars)', apiKey: null, checkSum: null },
+  bodyBytes: Buffer.byteLength(raw), bodyProblem: null, rawBody: raw,
+});
+/** A CREATED order holding a trusted, unapplied callback event (as 7-9 Dec), its capture written. */
+const storedUnapplied = async ({ edit, event = {} } = {}) => {
+  const { id, ref } = await paidOrder();
+  const ret = captureName('return');
+  const cb = captureName('callback');
+  writeCapture(ret, { at: '2026-12-09T09:52:55.240Z', via: 'return', method: 'GET', path: '/health/galaxy-health/payment/return', query: { order_id: redirectCipher(id), status: redirectCipher('CHARGED') }, headers: {}, bodyBytes: 0, bodyProblem: 'empty', rawBody: null });
+  writeCapture(cb, callbackCapture(ghiCallback(id, ref, edit)));
+  const rec = orderRec(id);
+  rec.events = [
+    { at: '2026-12-09T09:52:55.243Z', via: 'redirect', scheme: 'redirect-aes', trusted: false, status: 'CHARGED', captureFile: ret },
+    { at: '2026-12-09T09:53:12.687Z', via: 'callback', scheme: 'plain', trusted: true, status: 'SUCCESS', captureFile: cb, ...event },
+  ];
+  fs.writeFileSync(orderPath(id), `${JSON.stringify(rec, null, 2)}\n`);
+  return { id, ref, ret, cb };
+};
+
+await test('replay, dry run: a stored authenticated SUCCESS "would apply"; nothing is written (byte for byte)', async () => {
+  const st = await storedUnapplied();
+  const before = fs.readFileSync(orderPath(st.id));
+  const capsBefore = captures();
+  const r = await payments.replayStoredCallback(st.id, st.cb);
+  eq([r.outcome, r.orderStatus, r.status, r.setsStatus, r.note], ['would apply', 'CREATED', 'SUCCESS', 'CHARGED', null], 'outcome');
+  eq(r.checks, { format: 'Collection callback', orderId: true, refNo: true, amount: '336900', expectedPaise: '336900', currency: 'INR' }, 'checks');
+  assert(fs.readFileSync(orderPath(st.id)).equals(before), 'the order file changed on a dry run');
+  eq(captures(), capsBefore, 'captures unchanged');
+});
+
+await test('replay, apply: CHARGED via "replay"; lastCallbackAt / lastEventAt still GHI\'s times; a second run changes nothing', async () => {
+  const st = await storedUnapplied();
+  const r = await payments.replayStoredCallback(st.id, st.cb, { apply: true });
+  eq([r.outcome, r.orderStatus], ['applied', 'CHARGED'], 'outcome');
+  const s = await statusOf(st.id);
+  eq([s.status, s.payment.ghiStatus, s.payment.amount, s.payment.amountUnit, s.payment.bankRefNo, s.payment.via], ['CHARGED', 'SUCCESS', '336900', 'paise', 'ABC123', 'replay'], 'payment');
+  eq([s.lastCallbackAt, s.lastEventAt, s.payment.receivedAt], ['2026-12-09T09:53:12.687Z', '2026-12-09T09:53:12.687Z', '2026-12-09T09:53:12.687Z'], 'GHI\'s times kept');
+  assert(Date.parse(s.payment.appliedAt) > Date.parse('2026-12-09T09:53:12.687Z'), `appliedAt ${s.payment.appliedAt}`);
+  const ev = orderRec(st.id).events.at(-1);
+  eq([ev.via, ev.trusted, ev.applied, ev.appliedAs, ev.captureFile], ['replay', true, true, 'CHARGED', st.cb], 'replay event');
+  const after = fs.readFileSync(orderPath(st.id));
+  const again = await payments.replayStoredCallback(st.id, st.cb, { apply: true });
+  eq([again.outcome, again.note, again.orderStatus], ['not applied', 'duplicate', 'CHARGED'], 'second run');
+  assert(fs.readFileSync(orderPath(st.id)).equals(after), 'a second run wrote to the order');
+});
+
+await test('replay of a stored callback that fails the checks → "not applied" with the reason, even with apply', async () => {
+  for (const [edit, note] of [
+    [(s) => s.replace('"amount":336900', '"amount":336800'), 'amount mismatch'],
+    [(s) => s.replace(/"refNo":"[^"]*"/, '"refNo":"Q-ANOTHER-PROPOSAL"'), 'proposal number mismatch'],
+    [(s) => s.replace('"status":"SUCCESS"', '"status":"FAILED"'), 'unknown status'],
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    const st = await storedUnapplied({ edit });
+    const before = fs.readFileSync(orderPath(st.id));
+    // eslint-disable-next-line no-await-in-loop
+    const r = await payments.replayStoredCallback(st.id, st.cb, { apply: true });
+    eq([r.outcome, r.note, r.orderStatus], ['not applied', note, 'CREATED'], note);
+    assert(fs.readFileSync(orderPath(st.id)).equals(before), `${note}: the order was written`);
+  }
+});
+
+await test('replay refuses what is not an authenticated callback of that order', async () => {
+  const st = await storedUnapplied();
+  const refusal = async (id, file) => {
+    const r = await payments.replayStoredCallback(id, file, { apply: true });
+    eq(r.outcome, 'refused', `${id} ${file}: outcome`);
+    return r.note;
+  };
+  eq(await refusal('../orders/x', st.cb), 'not an order reference', 'bad order id');
+  eq(await refusal('2522260000000000NONE', st.cb), 'no such order', 'unknown order');
+  eq(await refusal(st.id, st.ret), 'not a callback capture name', 'the redirect\'s capture');
+  for (const bad of ['../orders/x.json', 'x.json', `${st.cb}/../x`]) eq(await refusal(st.id, bad), 'not a callback capture name', bad);
+
+  // A callback refused live (no token): captured, but never an event of the order.
+  const { id, ref } = await paidOrder();
+  const capsBefore = new Set(captures());
+  eq((await postCallback(ghiCallback(id, ref), {})).status, 401, 'refused live');
+  const refusedCapture = captures().filter((f) => !capsBefore.has(f));
+  eq(refusedCapture.length, 1, 'the 401 was captured');
+  eq(await refusal(id, refusedCapture[0]), 'not an authenticated callback of this order', '401 capture');
+
+  // An event that was not trusted, and one whose capture is gone.
+  const untrusted = await storedUnapplied({ event: { trusted: false } });
+  eq(await refusal(untrusted.id, untrusted.cb), 'not an authenticated callback of this order', 'untrusted event');
+  const gone = await storedUnapplied();
+  fs.rmSync(path.join(CAPTURES, gone.cb));
+  eq(await refusal(gone.id, gone.cb), 'capture missing', 'capture missing');
+
+  // Another order's capture listed on this order.
+  const other = await storedUnapplied();
+  const rec = orderRec(st.id);
+  rec.events.push({ at: '2026-12-09T09:54:00.000Z', via: 'callback', scheme: 'plain', trusted: true, status: 'SUCCESS', captureFile: other.cb });
+  fs.writeFileSync(orderPath(st.id), `${JSON.stringify(rec, null, 2)}\n`);
+  eq(await refusal(st.id, other.cb), 'names another order', 'another order\'s capture');
+  eq([(await statusOf(st.id)).status, (await statusOf(other.id)).status], ['CREATED', 'CREATED'], 'nothing applied');
+});
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const runReapply = (...args) => spawnSync(process.execPath, ['scripts/galaxy-reapply-callbacks.js', ...args], {
+  cwd: REPO, encoding: 'utf8', timeout: 60000, env: { ...process.env, DOTENV_CONFIG_QUIET: 'true' },
+});
+const storeHash = () => {
+  const h = nodeCrypto.createHash('sha256');
+  for (const sub of ['orders', 'captures']) {
+    for (const f of fs.readdirSync(path.join(PAY_DIR, sub)).sort()) h.update(f).update(fs.readFileSync(path.join(PAY_DIR, sub, f)));
+  }
+  return h.digest('hex');
+};
+
+await test('scripts/galaxy-reapply-callbacks.js: dry run by default, writes nothing; lists only orders waiting on an authenticated callback', async () => {
+  const waiting = await storedUnapplied();
+  const { id: charged, ref } = await paidOrder();
+  await postCallback(ghiCallback(charged, ref));
+  const before = storeHash();
+
+  const named = runReapply('--store', PAY_DIR, '--order', waiting.id, '--json');
+  eq(named.status, 0, `exit ${named.status}: ${named.stderr}`);
+  const report = JSON.parse(named.stdout.slice(named.stdout.indexOf('{')));
+  eq([report.summary.mode, report.summary.orders, report.summary.wouldApply, report.summary.applied], ['dry run', 1, 1, 0], 'summary');
+  const [entry] = report.orders;
+  eq([entry.orderId, entry.statusBefore, entry.statusAfter, entry.results.length, entry.results[0].outcome, entry.results[0].captureFile], [waiting.id, 'CREATED', 'CREATED', 1, 'would apply', waiting.cb], 'entry');
+
+  const all = runReapply('--store', PAY_DIR);
+  eq(all.status, 0, `exit ${all.status}: ${all.stderr}`);
+  assert(all.stdout.includes('DRY RUN (nothing is written)') && all.stdout.includes('Nothing was written. Add --apply to write.'), all.stdout.slice(0, 400));
+  assert(new RegExp(`\\b${waiting.id}\\b`).test(all.stdout), 'the waiting order is listed');
+  assert(!new RegExp(`\\b${charged}\\b`).test(all.stdout), 'a CHARGED order was listed');
+  eq(storeHash(), before, 'the store changed on a dry run');
+
+  const unknown = runReapply('--bogus');
+  eq(unknown.status, 2, 'an unknown argument stops it');
 });
 
 // ═════════════════════════════════════════════════════════════════════════════

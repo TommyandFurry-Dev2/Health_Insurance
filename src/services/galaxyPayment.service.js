@@ -395,23 +395,44 @@ function pick(obj, names) {
   return typeof v === 'string' && v.trim() ? v.trim() : undefined;
 }
 
-/** The result's fields, normalised, from an object or an array holding one. */
+/**
+ * The result's fields, normalised, from an object or an array holding one.
+ * Values are trimmed; names are compared without case or punctuation, each
+ * field's names in the order listed. Two vocabularies are read:
+ *
+ *   GHI's createOrder spec (the redirect): proposalNo, payment_id, currency,
+ *     datetime, order_id, status, amount (rupees), bank_ref_no
+ *   GHI's server-to-server callback, as GHI send it (seen on every UAT payment
+ *     7-9 Dec 2026; not in their spec): functionCode, channelId, orderId,
+ *     amount (paise, a number), currency, status, paymentDate, paymentType,
+ *     pgName, refNo (the proposal number), bankReferenceNo
+ */
 function fieldsOf(value) {
   const o = Array.isArray(value) ? value[0] : value;
   if (!o || typeof o !== 'object') return null;
+  const keys = Object.keys(o);
   const get = (...names) => {
-    const key = Object.keys(o).find((k) => names.includes(k.toLowerCase().replace(/[^a-z]/g, '')));
-    return key === undefined || o[key] === null || o[key] === undefined ? null : String(o[key]);
+    for (const name of names) {
+      const key = keys.find((k) => k.toLowerCase().replace(/[^a-z]/g, '') === name);
+      if (key === undefined || o[key] === null || o[key] === undefined) continue;
+      const v = String(o[key]).trim();
+      if (v) return v;
+    }
+    return null;
   };
   const fields = {
-    proposalNo: get('proposalno', 'referenceno'),
+    proposalNo: get('proposalno', 'referenceno', 'refno'),
     paymentId: get('paymentid'),
     currency: get('currency'),
-    datetime: get('datetime'),
+    datetime: get('datetime', 'paymentdate'),
     orderId: get('orderid'),
     status: get('status'),
     amount: get('amount'),
-    bankRefNo: get('bankrefno'),
+    bankRefNo: get('bankrefno', 'bankreferenceno'),
+    paymentType: get('paymenttype'),
+    pgName: get('pgname'),
+    functionCode: get('functioncode'),
+    channelId: get('channelid'),
   };
   return fields.orderId || fields.status || fields.proposalNo ? fields : null;
 }
@@ -533,26 +554,130 @@ function openRedirectFields(sources, textBody) {
 // GHI's four result statuses (CREATED is ours, never GHI's).
 const KNOWN_STATUSES = new Set(Object.values(GALAXY_PAYMENT_STATUS).filter((s) => s !== GALAXY_PAYMENT_STATUS.CREATED));
 
+// GHI's own server-to-server callback (see fieldsOf) carries functionCode
+// "Collection". Its status vocabulary is not the spec's: every UAT payment of
+// 7-9 Dec 2026 sent "SUCCESS", and for each of them GHI's own encrypted redirect
+// said CHARGED for the same payment. SUCCESS is the only value of this format
+// seen; GHI have not listed the others (failed, pending), so no other value of
+// it is applied — it is recorded, never guessed.
+const COLLECTION_FUNCTION = 'COLLECTION';
+const COLLECTION_STATUS = Object.freeze({ SUCCESS: GALAXY_PAYMENT_STATUS.CHARGED });
+// The routes a Collection SUCCESS may come in on: the token-authenticated
+// callback, or a replay of one stored from it (replayStoredCallback).
+const COLLECTION_VIA = new Set(['callback', 'replay']);
+
+const isCollection = (fields) => String(fields.functionCode || '').toUpperCase() === COLLECTION_FUNCTION;
+
 /**
- * Why a result does not change its order's status, or null when it does. Kept
- * on the order's event, so a result that changed nothing still says why.
+ * A Collection SUCCESS marks an order paid only when it names exactly that order
+ * and the money it was created for. Null when it does; otherwise why not.
  *
- *   unverified       a redirect that was not decrypted with a verifiable scheme:
- *                    it routes the buyer only (a browser can be made to send anything)
- *   no status        nothing to apply
- *   unknown status   not one of GHI's four (CHARGED, PENDING_VBV,
- *                    AUTHENTICATION_FAILED, AUTHORIZATION_FAILED); never guessed
- *   duplicate        the status the order already has: the first result's
- *                    payment details are kept (a repeated callback)
- *   already CHARGED  a later result never overwrites a payment
+ *   orderId  our createOrder order id                (the order was found by it)
+ *   refNo    the order's proposal number             (createOrder's referenceNo)
+ *   amount   the order's amount in paise, digits only (createOrder's txnAmount;
+ *            GHI sent 336900 for a Rs 3,369 order)
+ *   currency INR
  */
-function skipReason(order, status, trusted) {
-  if (!trusted) return 'unverified';
-  if (!status) return 'no status';
-  if (!KNOWN_STATUSES.has(status)) return 'unknown status';
-  if (order.status === status) return 'duplicate';
-  if (order.status === GALAXY_PAYMENT_STATUS.CHARGED) return 'already CHARGED';
+function collectionMismatch(order, fields) {
+  if (!fields.orderId) return 'order id missing';
+  if (fields.orderId !== order.orderId) return 'order id mismatch';
+  if (!fields.proposalNo) return 'proposal number missing';
+  if (!order.proposalNumber) return 'proposal number not recorded on the order';
+  if (fields.proposalNo !== order.proposalNumber) return 'proposal number mismatch';
+  if (!fields.amount) return 'amount missing';
+  const expected = Number(order.amountPaise);
+  if (!Number.isSafeInteger(expected) || expected <= 0) return 'amount not recorded on the order';
+  if (!/^\d+$/.test(fields.amount) || Number(fields.amount) !== expected) return 'amount mismatch';
+  if (!fields.currency) return 'currency missing';
+  if (fields.currency.toUpperCase() !== 'INR') return 'currency mismatch';
   return null;
+}
+
+/**
+ * What a result does to its order. Reads only. Returns
+ *   { status, setsStatus, note }
+ *   status      GHI's status as sent, upper-cased (null when none)
+ *   setsStatus  the order status it sets, or null
+ *   note        why it sets nothing, or null. Kept on the order's event:
+ *
+ *   unverified        a redirect not decrypted with a verifiable scheme: it routes
+ *                     the buyer only (a browser can be made to send anything)
+ *   no status         nothing to apply
+ *   unknown status    not one of the spec's four (CHARGED, PENDING_VBV,
+ *                     AUTHENTICATION_FAILED, AUTHORIZATION_FAILED), nor a
+ *                     Collection SUCCESS; never guessed
+ *   not a callback    a Collection SUCCESS that did not come on the callback
+ *   (collectionMismatch's notes)  a Collection SUCCESS for another order or amount
+ *   duplicate         the status the order already has: the first result's
+ *                     payment details are kept (a repeated callback)
+ *   already CHARGED   a later result never overwrites a payment
+ */
+function decide(order, fields, { via, trusted }) {
+  const status = String(fields.status || '').toUpperCase() || null;
+  const skip = (note) => ({ status, setsStatus: null, note });
+  if (!trusted) return skip('unverified');
+  if (!status) return skip('no status');
+  let setsStatus;
+  if (isCollection(fields)) {
+    setsStatus = COLLECTION_STATUS[status];
+    if (!setsStatus) return skip('unknown status');
+    if (!COLLECTION_VIA.has(via)) return skip('not a callback');
+    const mismatch = collectionMismatch(order, fields);
+    if (mismatch) return skip(mismatch);
+  } else {
+    if (!KNOWN_STATUSES.has(status)) return skip('unknown status');
+    setsStatus = status;
+  }
+  if (order.status === setsStatus) return skip('duplicate');
+  if (order.status === GALAXY_PAYMENT_STATUS.CHARGED) return skip('already CHARGED');
+  return { status, setsStatus, note: null };
+}
+
+/**
+ * The order after one result: its event appended, and status/payment when it
+ * applies. `receivedAt`: when GHI's result really arrived, for a replay (the
+ * payment then also says when it was applied); otherwise it is now.
+ */
+function withResult(order, opened, decision, { via, trusted, captureFile, receivedAt = null }) {
+  const { fields } = opened;
+  const applied = Boolean(decision.setsStatus);
+  const event = {
+    at: new Date().toISOString(), via, scheme: opened.scheme, trusted, status: decision.status,
+    applied, ...(decision.note ? { note: decision.note } : {}),
+    ...(applied && decision.setsStatus !== decision.status ? { appliedAs: decision.setsStatus } : {}),
+    captureFile,
+  };
+  const updated = { ...order, events: [...(order.events || []), event].slice(-50) };
+  if (applied) {
+    updated.status = decision.setsStatus;
+    updated.payment = {
+      ghiStatus: decision.status,
+      paymentId: fields.paymentId, bankRefNo: fields.bankRefNo, amount: fields.amount,
+      ...(isCollection(fields) ? { amountUnit: 'paise' } : {}),
+      currency: fields.currency, datetime: fields.datetime,
+      ...(isCollection(fields) ? { paymentType: fields.paymentType, pgName: fields.pgName, functionCode: fields.functionCode, channelId: fields.channelId } : {}),
+      via, scheme: opened.scheme, receivedAt: receivedAt || event.at,
+      ...(receivedAt ? { appliedAt: event.at } : {}),
+    };
+  }
+  return updated;
+}
+
+/** The log lines a result's decision deserves (none for a plain success). */
+function logDecision(order, fields, decision, { via, captureFile }) {
+  const { note } = decision;
+  if (note === 'already CHARGED') {
+    logger.warn('payment result ignored: the order is already CHARGED', { orderId: order.orderId, status: decision.status, via, captureFile });
+  } else if (note === 'duplicate' && decision.status === GALAXY_PAYMENT_STATUS.CHARGED
+    && fields.paymentId && order.payment?.paymentId && fields.paymentId !== order.payment.paymentId) {
+    logger.warn('payment result ignored: a second CHARGED with a different payment id (check with GHI)', { orderId: order.orderId, via, captureFile });
+  } else if (note && isCollection(fields) && decision.status === 'SUCCESS' && note !== 'duplicate') {
+    // A payment GHI report as taken that we did not mark paid: someone must look.
+    logger.warn(`payment SUCCESS not applied: ${note}`, {
+      orderId: order.orderId, via, captureFile,
+      ...(note === 'amount mismatch' ? { expectedPaise: Number(order.amountPaise) || null, receivedAmount: fields.amount } : {}),
+    });
+  }
 }
 
 /**
@@ -565,26 +690,10 @@ function apply(opened, { via, trusted, captureFile }) {
   const { fields } = opened;
   const order = fields ? findOrder({ orderId: fields.orderId, proposalNo: fields.proposalNo }) : null;
   if (!order) return null;
-  const status = String(fields.status || '').toUpperCase();
-  const skipped = skipReason(order, status, trusted);
-  const event = {
-    at: new Date().toISOString(), via, scheme: opened.scheme, trusted, status: status || null,
-    applied: !skipped, ...(skipped ? { note: skipped } : {}), captureFile,
-  };
-  const updated = { ...order, events: [...(order.events || []), event].slice(-50) };
-  if (!skipped) {
-    updated.status = status;
-    updated.payment = {
-      paymentId: fields.paymentId, bankRefNo: fields.bankRefNo, amount: fields.amount, currency: fields.currency,
-      datetime: fields.datetime, via, scheme: opened.scheme, receivedAt: event.at,
-    };
-    void observe({ apiName: GALAXY_RESULT, responsePayload: { orderId: order.orderId, status } });
-  } else if (skipped === 'already CHARGED') {
-    logger.warn('payment result ignored: the order is already CHARGED', { orderId: order.orderId, status, via, captureFile });
-  } else if (skipped === 'duplicate' && status === GALAXY_PAYMENT_STATUS.CHARGED
-    && fields.paymentId && order.payment?.paymentId && fields.paymentId !== order.payment.paymentId) {
-    logger.warn('payment result ignored: a second CHARGED with a different payment id (check with GHI)', { orderId: order.orderId, via, captureFile });
-  }
+  const decision = decide(order, fields, { via, trusted });
+  const updated = withResult(order, opened, decision, { via, trusted, captureFile });
+  if (decision.setsStatus) void observe({ apiName: GALAXY_RESULT, responsePayload: { orderId: order.orderId, status: decision.setsStatus } });
+  logDecision(order, fields, decision, { via, captureFile });
   return saveOrder(updated);
 }
 
@@ -636,10 +745,19 @@ export function receiveCallback(req) {
   const order = apply(opened, { via: 'callback', trusted, captureFile });
   const event = order?.events?.[order.events.length - 1] || null;
   const log = order ? logger.info : logger.warn;
-  log(order ? 'payment callback received' : 'payment callback received but not matched to an order (kept for reconciliation)', {
+  let message = 'payment callback received';
+  if (!opened.fields) message = 'payment callback received but unreadable: no order id, status or proposal number found (kept for reconciliation)';
+  else if (!order) message = 'payment callback received but not matched to an order (kept for reconciliation)';
+  log(message, {
     scheme: opened.scheme, orderId: opened.fields?.orderId || null, status: opened.fields?.status || null,
-    matchedOrder: Boolean(order), applied: Boolean(event?.applied), note: event?.note || null, captureFile,
+    matchedOrder: Boolean(order), applied: Boolean(event?.applied), appliedAs: event?.appliedAs || null, note: event?.note || null,
+    // Names only, never values: what to map once GHI's format is known.
+    ...(opened.fields ? {} : { fieldNames: Object.keys(info.body || {}).slice(0, 20) }),
+    captureFile,
   });
+  // Unchanged on purpose: GHI's client (Java) may map this reply strictly, so an
+  // added field could make it treat the callback as failed. Whether the result
+  // was applied is on the order's event and in the log line above.
   return { status: 'SUCCESS', message: 'Received' };
 }
 
@@ -685,16 +803,103 @@ export function noteUnreadBody(via, req, error) {
   });
 }
 
+// ── Replaying a stored callback ─────────────────────────────────────────────
+
+// capture()'s names for a callback: <ISO time, ":" and "." as "-">-callback-<6 hex>.json
+const CALLBACK_CAPTURE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-callback-[0-9a-f]{6}\.json$/;
+
+/** What a replay report shows about a result against its order. Values are ours or GHI's ids and amounts, no personal data. */
+function checksOf(order, fields) {
+  return {
+    format: isCollection(fields) ? 'Collection callback' : 'spec fields',
+    orderId: fields.orderId ? fields.orderId === order.orderId : null,
+    refNo: fields.proposalNo ? fields.proposalNo === order.proposalNumber : null,
+    amount: fields.amount ?? null,
+    expectedPaise: order.amountPaise ?? null,
+    currency: fields.currency ?? null,
+  };
+}
+
+/**
+ * Re-reads one callback GHI already sent, as stored in captures/, under the
+ * rules in force now, for an order still waiting on it (GHI's SUCCESS of 7-9 Dec
+ * 2026, which this service did not read yet). Never contacts GHI.
+ *
+ * Only a callback that came in authenticated is replayed. The capture keeps no
+ * token, so the proof is the order's own event for that capture — via
+ * "callback", trusted — which receiveCallback writes only after the Bearer
+ * token checked out. Anything else is refused.
+ *
+ * A dry run unless `apply`: reads, decides, writes nothing. With `apply`, a
+ * result that sets a status is written exactly as a live callback's would be,
+ * except its event and payment say via "replay" (so lastCallbackAt still shows
+ * when GHI's callback really came), payment.receivedAt is that time and
+ * payment.appliedAt now, and My Policies hears of the payment as from a live one.
+ *
+ * @returns {{ orderId, captureFile, outcome: 'would apply'|'applied'|'not applied'|'refused',
+ *             orderStatus, status?, setsStatus?, note?, checks? }}
+ */
+export async function replayStoredCallback(orderId, captureFile, { apply = false } = {}) {
+  const result = { orderId, captureFile, orderStatus: null };
+  const refuse = (note) => ({ ...result, outcome: 'refused', note });
+  if (!isValidOrderId(orderId)) return refuse('not an order reference');
+  const order = getOrder(orderId);
+  if (!order) return refuse('no such order');
+  result.orderStatus = order.status;
+  if (typeof captureFile !== 'string' || !CALLBACK_CAPTURE_RE.test(captureFile)) return refuse('not a callback capture name');
+  const event = (order.events || []).find((e) => e.captureFile === captureFile);
+  if (!event || event.via !== 'callback' || event.trusted !== true) return refuse('not an authenticated callback of this order');
+  const stored = readJson(dir('captures', captureFile));
+  if (!stored) return refuse('capture missing');
+  if (stored.via !== 'callback') return refuse('capture is not a callback');
+
+  const raw = typeof stored.rawBodyBase64 === 'string' ? Buffer.from(stored.rawBodyBase64, 'base64')
+    : typeof stored.rawBody === 'string' ? Buffer.from(stored.rawBody, 'utf8') : Buffer.alloc(0);
+  const req = {
+    method: stored.method || 'POST', originalUrl: stored.path || '', query: stored.query || {},
+    headers: stored.headers?.['content-type'] ? { 'content-type': stored.headers['content-type'] } : {},
+    body: raw,
+  };
+  const info = readBody(req);
+  if (info.problem && !(info.problem === 'empty' && Object.keys(req.query).length)) return refuse(`body ${info.problem}`);
+  const opened = openResult(req, info);
+  if (!opened.fields) return refuse('unreadable');
+  const named = findOrder({ orderId: opened.fields.orderId, proposalNo: opened.fields.proposalNo });
+  if (!named || named.orderId !== order.orderId) return refuse('names another order');
+
+  const decision = decide(order, opened.fields, { via: 'replay', trusted: true });
+  Object.assign(result, { status: decision.status, setsStatus: decision.setsStatus, note: decision.note, checks: checksOf(order, opened.fields) });
+  if (!decision.setsStatus) return { ...result, outcome: 'not applied' };
+  if (!apply) return { ...result, outcome: 'would apply' };
+
+  // The live service writes these files too: write only if the order is still as read.
+  const now = getOrder(orderId);
+  if (!now || now.status !== order.status || (now.events || []).length !== (order.events || []).length) {
+    return refuse('the order changed while replaying; run again');
+  }
+  const updated = saveOrder(withResult(order, opened, decision, { via: 'replay', trusted: true, captureFile, receivedAt: event.at || null }));
+  logger.info('payment callback replayed', { orderId, captureFile, appliedAs: decision.setsStatus });
+  // Awaited so a command-line run does not exit before My Policies is told (observe never throws).
+  await observe({ apiName: GALAXY_RESULT, responsePayload: { orderId: order.orderId, status: decision.setsStatus } });
+  return { ...result, outcome: 'applied', orderStatus: updated.status };
+}
+
 /** Rupees from the paise createOrder was sent (our own amount: its unit is known). */
 const rupeesOf = (paise) => {
   const n = Number(paise);
   return Number.isFinite(n) && n > 0 ? Math.round(n) / 100 : null;
 };
 
-/** When the order last heard anything (`via` omitted), or last heard on that route. */
+/**
+ * When the order last heard from GHI (`via` omitted: a callback or redirect), or
+ * last heard on that route. A replay (replayStoredCallback) is not GHI being heard.
+ */
 const lastAt = (order, via) => {
   const events = order.events || [];
-  for (let i = events.length - 1; i >= 0; i -= 1) if (!via || events[i].via === via) return events[i].at || null;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const e = events[i];
+    if (via ? e.via === via : e.via !== 'replay') return e.at || null;
+  }
   return null;
 };
 
@@ -717,7 +922,8 @@ function policyOf(order) {
  * (the token-authenticated callback, or a decrypted envelope) sets GHI's own.
  *
  *   amount          the amount the order was created for, in rupees (ours)
- *   payment         the result that set `status`, as GHI sent it (null until one did)
+ *   payment         the result that set `status`, as GHI sent it (null until one did);
+ *                   via "replay" when it was applied later from the stored callback
  *   policy          null until an issued policy is recorded (see policyOf)
  *   lastEventAt     the last callback or redirect seen for the order
  *   lastCallbackAt  the last callback seen for it (applied or not)

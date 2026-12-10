@@ -41,9 +41,17 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
   3. GHI's redirect cipher (`GX_PAYMENT_REDIRECT_SALT` / `_IV`, GHI's mail of 7 Dec 2026). Fixed key and IV, so replayable: on a redirect it routes the buyer and sets no status;
   4. plain fields.
 - A status is applied only when the result was decrypted with a verifiable scheme (1, 2) or arrived on the token-authenticated callback. A redirect's plain or redirect-cipher fields only route the buyer.
-- Only GHI's four statuses are applied: CHARGED, PENDING_VBV, AUTHENTICATION_FAILED, AUTHORIZATION_FAILED. Any other value is recorded and changes nothing; it is never mapped to one of them.
+- Spec-format results (createOrder's field names): only GHI's four statuses are applied, CHARGED, PENDING_VBV, AUTHENTICATION_FAILED, AUTHORIZATION_FAILED. Any other value is recorded and changes nothing.
+- GHI's own callback format (`functionCode: "Collection"`, below): only `SUCCESS` is applied, as CHARGED, and only when all of these hold. Otherwise it is recorded with the reason as its `note`, logged as a warning (`payment SUCCESS not applied: <note>`), and changes nothing:
+  - it came on the token-authenticated callback (or a replay of one, below). On the redirect it is `unverified`, and a redirect never sets CHARGED;
+  - `orderId` is the order's id (`order id missing` / `order id mismatch`);
+  - `refNo` is the order's proposal number, createOrder's `referenceNo` (`proposal number missing` / `proposal number mismatch`);
+  - `amount` is digits only and equals the order's createOrder `txnAmount` in paise (`amount missing` / `amount mismatch`). "3369.00" is a mismatch for a 336900 order;
+  - `currency` is INR (`currency missing` / `currency mismatch`).
+
+  Every other Collection status (FAILED, PENDING, even CHARGED) is `unknown status`: GHI haven't listed them, so none is guessed (open item 5). The order's `payment` keeps GHI's word as `ghiStatus: "SUCCESS"`, with `amountUnit: "paise"`, `paymentType`, `pgName`, `functionCode` and `channelId`; the event says `appliedAs: "CHARGED"`.
 - A result is matched to an order by its order id. Only a result with **no** order id is matched by proposal number (the newest order for it). An order id this server never created matches nothing: it is captured and logged as "not matched", and no other order of the same proposal changes.
-- Every matched result is recorded on the order (`events`, the last 50) with `applied` and, when it changed nothing, a `note`: `unverified`, `no status`, `unknown status`, `duplicate` (the status the order already has: the first result's payment details are kept) or `already CHARGED` (a later result never overwrites a payment; logged as a warning, as is a second CHARGED with a different payment id). Repeated callbacks are therefore safe.
+- Every matched result is recorded on the order (`events`, the last 50) with `applied` and, when it changed nothing, a `note`: `unverified`, `no status`, `unknown status`, `not a callback`, a Collection check above, `duplicate` (the status the order already has: the first result's payment details are kept) or `already CHARGED` (a later result never overwrites a payment; logged as a warning, as is a second CHARGED with a different payment id). Repeated callbacks are therefore safe.
 - Refused callbacks (401, 400, 415) are logged with their capture file.
 - **Bodies are read raw.** On the callback and redirect, every body is read as raw bytes first, so it is captured byte for byte before anything is decided about it. It is then decoded by its declared Content-Type: `application/json`, `application/x-www-form-urlencoded` or `text/*`.
 - **The callback answers:**
@@ -65,7 +73,44 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
   - 400 `INVALID_ORDER_ID`: not letters, digits, `-` or `_` (1–80 characters). 404 `NOT_FOUND`: no such order on this server.
   - 200 `data`: `orderId`, `proposalNumber`, `status` (CREATED until a verified result, then GHI's own), `amount` (the order's own amount in rupees, from createOrder's paise), `payment` (the result that set the status, as GHI sent it, or null), `policy` (always null today, see below), `createdAt`, `expireDateTime`, `lastEventAt` (last callback or redirect), `lastCallbackAt`.
   - `policy` is `{policyNumber, startDate, endDate, issuedAt}` only once an issued policy is recorded on the order. **Nothing records one yet**: GHI have given no way to learn the policy number after CHARGED (open item 6). It is never derived from the payment. Until then a CHARGED order is "paid, policy issuance pending", and My Policies holds it as paid without sending it (it lists only policies with a number).
-- Once GHI confirm the callback format, read a real capture and tighten `openResult` in `services/galaxyPayment.service.js` to that one scheme.
+### GHI's callback, as sent (UAT, 7–9 Dec 2026)
+
+Not in GHI's spec. Every UAT payment of 7–9 Dec 2026 produced the same request, about 20 s after GHI's redirect:
+
+- `POST`, `Content-Type: application/json`, `User-Agent: Java-http-client/21.0.4`, with a valid Bearer token from our token API.
+- A plain JSON body (not encrypted), in this shape (ids replaced here):
+
+  ```json
+  {"functionCode":"Collection","channelId":"2522","orderId":"<our createOrder orderId>","amount":336900,"currency":"INR","status":"SUCCESS","paymentDate":"2026-12-09 15:22:36","paymentType":"DEBITCARD","pgName":"GHI_UAT_BILLDESK","refNo":"<proposal number>","bankReferenceNo":"ABC123"}
+  ```
+
+- `amount` is a JSON number in **paise**: 336900 for a ₹3,369 order. `paymentDate` is IST. There's no payment id and no policy number.
+
+Before this format was read, those callbacks were recorded as `unknown status` and their orders stayed CREATED, although GHI's redirect for each one said CHARGED. The exact body is a fixture in `scripts/test-galaxy.js` (section R).
+
+### Replaying stored callbacks
+
+`scripts/galaxy-reapply-callbacks.js` re-reads callbacks GHI already sent, from `captures/`, under today's rules. It's for orders whose authenticated callback came before the service understood it. It never contacts GHI.
+
+- Only a callback the order's own event shows was **authenticated** (`via: "callback"`, `trusted: true`) is considered. A capture keeps no token, so that event is the proof. A refused (401) callback, a redirect or another order's capture is refused.
+- It runs the same checks as the live callback, so a mismatch is reported as `not applied: <reason>`.
+- It's a **dry run** unless `--apply` is given, and then it writes only what the dry run said "would apply".
+- An applied replay writes the order as the live callback would, except for three things:
+  - `via` is `"replay"`;
+  - `payment.receivedAt` is when GHI's callback really came, and `payment.appliedAt` is when it was applied;
+  - `lastCallbackAt` / `lastEventAt` still show GHI's times.
+
+  My Policies is told of the payment as from a live callback. Running it again changes nothing (`duplicate`).
+
+On the server, run it from the app folder as the service's user:
+
+```sh
+node scripts/galaxy-reapply-callbacks.js                       # dry run: every order not CHARGED with an authenticated callback
+node scripts/galaxy-reapply-callbacks.js --order <orderId>     # dry run for one order
+node scripts/galaxy-reapply-callbacks.js --order <orderId> --apply
+```
+
+Other options: `--store <dir>` uses another payment store (default `GX_PAYMENT_STORE_DIR`, else `data/galaxy-payments`), and `--json` prints the report as JSON. Exit 0 = ran; 2 = bad arguments.
 
 ## The daily key (read before running anything)
 
@@ -120,6 +165,13 @@ It is information only: nothing is refused on it.
 2. Our own branch and fulfiller codes. UAT accepts GHI's samples, 33501 / TRICHY3 / GHI00567.
 3. The benefits-list size limit.
 4. Member-level premium 4,785 against policy-level 4,055.
-5. The payment **callback**: whether GHI sent one for the three UAT orders paid on 7 and 9 Dec 2026 (order ids shared with GHI directly, not here: this repo is public; all still CREATED on 9 Dec 2026) and what answer they got; then a real sample: method, headers, Content-Type, field names, encryption, and the exact status values. (The redirect is solved: since 7 Dec it decrypts to our order id, but it carries no status, so it cannot confirm a payment.)
+5. The payment **callback**. GHI's callback has been seen (above), so these questions are about what hasn't been seen yet:
+   - every `status` value of the Collection format besides `SUCCESS` (failed, pending, cancelled, refunded), so they can be applied rather than only recorded;
+   - every `functionCode` value besides `Collection`;
+   - whether a payment id will be sent;
+   - whether GHI retry a callback that doesn't get a 200, and how often;
+   - whether GHI can resend the callback for an order whose first one was refused with 401 before our token API accepted their credentials (7 Dec 2026; order id shared with GHI directly).
+
+   The redirect is solved: since 7 Dec it decrypts to our order id. It's never trusted for a status.
 6. How we get the policy number after `CHARGED`: a policy/proposal callback specification, a policy or proposal status API, or confirmation that `searchDocument` / `downloadDocument` return the issued policy schedule (and with which search fields). Nothing in GHI's spec pack covers it, so nothing here issues, fetches or records a policy.
-7. Whether the result's `amount` is in rupees or paise. It is shown as received and never compared with the order's amount until GHI say.
+7. Whether `amount` is always in paise. On the Collection callback it was paise on every UAT payment (336900 for ₹3,369) and is now checked against the order. On the spec-format result (the redirect) the unit is unknown, so it's shown as received and not compared.
