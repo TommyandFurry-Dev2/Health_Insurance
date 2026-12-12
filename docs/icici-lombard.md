@@ -78,6 +78,13 @@ ICICI-side rules the kit does not document (from the UAT QA runs):
 - **`SuccessUrl` is mandatory** despite the kit marking it optional.
 - **`PaymentDetails[].Amount` must equal the quoted premium** to the rupee.
 - **Premium needs `AddOns: []`** on each insured; omitting it fails with `errorCode -1`.
+- **2-Hour Hospitalisation is mandatory on new-business Elevate** (ICICI's mail of
+  12 Dec 2026). The service sends `TwoHourHospitalization: true` on every
+  ProductCode 18 premium, whatever the caller sent. The proposal is priced from
+  that quote, so it carries the cover too. Portability has a longer mandatory list
+  (Durable Medical Equipment, Dependent Accommodation, Nursing at Home,
+  Compassionate Visit, Tele Consultation, Convalescence, 2-Hour Hospitalisation).
+  It is NOT enforced here, because no frontend sends `IsPorting`.
 - **Proposal commits even when ICICI's gateway times out at 9s** — recover the
   `ProposalId` from `/policy/status` on the same `TransactionId` rather than proposing again.
 - **Policy sync is for partner-collected payment only.** On the hosted gateway

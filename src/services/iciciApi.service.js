@@ -245,10 +245,23 @@ function logRejection(operation, url, status, data) {
 // implementation returned, unchanged, and `exchange` is what the controller
 // adds beside it.
 
-/** Premium (quote). `input` is the Premium request body. */
+/**
+ * Premium (quote). `input` is the Premium request body.
+ *
+ * 2-Hour Hospitalisation is mandatory on every new-business Elevate policy
+ * (ICICI's mail of 12 Dec 2026: "We have 1 mandatory Add-on in New Business
+ * Elevate plan. 2-Hour Hospitalisation"). So an Elevate premium always goes
+ * out with TwoHourHospitalization: true, whatever the caller sent. The
+ * proposal is priced from this quote's TransactionId, so it carries the cover
+ * too. Every other field is still forwarded untouched.
+ */
 async function getQuote(input) {
   assertConfigured();
   const body = { ProductCode: PRODUCT_CODES.ELEVATE_HEALTH, ...input };
+  if (Number(body.ProductCode) === PRODUCT_CODES.ELEVATE_HEALTH && body.TwoHourHospitalization !== true) {
+    console.log(`[icici] quote — TwoHourHospitalization was ${JSON.stringify(body.TwoHourHospitalization ?? null)}, sent as true (mandatory on Elevate)`);
+    body.TwoHourHospitalization = true;
+  }
   requireFields(body, ['RequestId', 'SumInsured', 'Tenure', 'Insured'], 'Elevate premium');
   // IL's own kit is inconsistent here: the Premium field table names the
   // property `Pincode` while the sample request sends `PinCode`. Either

@@ -363,6 +363,25 @@ await test('POST /quote sends Bearer token, defaults ProductCode 18, normalizes 
   return `transactionId ${j.data.transactionId}`;
 });
 
+await test('Elevate premium always carries the mandatory 2-Hour Hospitalisation (ICICI, 12 Dec 2026)', async () => {
+  const premium = () => on('POST', '/health-fresh/elevate/generic/premium', () => ({ json: { TotalPremium: 1, TransactionId: BNC, Success: true } }));
+  const sentFor = async (body) => {
+    resetMock(); mockToken(); premium();
+    const res = await call('POST', `${BASE}/quote`, body);
+    eq(res.status, 200, 'HTTP status');
+    return hits('POST', '/health-fresh/elevate/generic/premium')[0].json;
+  };
+  // Not sent, sent false, or ProductCode 18 as a string: always true upstream.
+  eq((await sentFor(QUOTE)).TwoHourHospitalization, true, 'absent → true');
+  eq((await sentFor({ ...QUOTE, TwoHourHospitalization: false })).TwoHourHospitalization, true, 'false → true');
+  eq((await sentFor({ ...QUOTE, ProductCode: '18' })).TwoHourHospitalization, true, '"18" → true');
+  // The rest of the body is still forwarded untouched.
+  const sent = await sentFor({ ...QUOTE, GuaranteedSuperBonus: true });
+  eq([sent.GuaranteedSuperBonus, sent.RequestId, sent.ProductCode], [true, 'r1', 18], 'other fields untouched');
+  // Not Elevate (19 = Activate Booster): left as the caller sent it.
+  eq((await sentFor({ ...QUOTE, ProductCode: 19 })).TwoHourHospitalization, undefined, 'product 19 untouched');
+});
+
 await test('iciciRequest is returned beside the envelope with the token masked', async () => {
   mockToken();
   on('POST', '/health-fresh/elevate/generic/premium', () => ({ json: { TotalPremium: 1, TransactionId: BNC, Success: true } }));
