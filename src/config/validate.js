@@ -133,6 +133,21 @@ function insecurePublicReturnUrl(value) {
   }
 }
 
+// A return URL on this machine's own address. Fine for a redirect the buyer's
+// browser follows on this machine, but IndusInd's KYC page may post the result
+// from their side, where localhost is their own machine. With the CKYC
+// ReturnURL http://localhost:4000/… (12 Dec 2026) their page ended in "An
+// error occurred while processing your request" and nothing reached us; the
+// cause is not confirmed by IndusInd.
+export function loopbackReturnUrl(value) {
+  try {
+    const host = new URL(String(value)).hostname.toLowerCase();
+    return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '0.0.0.0' || /^127\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validate configuration and print the boot report.
  *
@@ -487,6 +502,15 @@ export function validateConfig({ strict = process.env.STRICT_ENV === '1' } = {})
         console.warn(`  ⚠️  ${name} has a query string; IndusInd append their own ("?Output=…" on payment).`);
         console.warn('');
       }
+    }
+    // The CKYC ReturnURL only: IndusInd's document-upload page sends its result
+    // there, and a local address is unreachable from their side.
+    if (ind.kycReturnUrl && loopbackReturnUrl(ind.kycReturnUrl)) {
+      console.warn('  ⚠️  INDUSIND_KYC_RETURN_URL is a local address: IndusInd\'s document-upload page');
+      console.warn('       may not reach it, and a buyer CKYC could not verify never comes back.');
+      console.warn('       Use this service\'s public https URL (https://<host>/health/indusind/kyc/return),');
+      console.warn('       or an https tunnel to this machine for a local test.');
+      console.warn('');
     }
     for (const [name, value, page] of [
       ['INDUSIND_FRONTEND_RETURN_URL', ind.frontendReturnUrl, INDUSIND_PAYMENT_RETURN_PAGE],

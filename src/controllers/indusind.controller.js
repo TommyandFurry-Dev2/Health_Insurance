@@ -68,7 +68,7 @@ const withoutQuery = (url) => (url ? String(url).split('?')[0] : null);
 // request and response are stripped of the channel's credentials and masked.
 function audit({
   req, apiName, startedAt, exchange = null, error = null,
-  httpMethod = 'POST', endpointUrl = null, requestPayload, responsePayload, correlationId = null,
+  httpMethod = 'POST', httpStatus = null, endpointUrl = null, requestPayload, responsePayload, correlationId = null,
 }) {
   return journeyService.recordStandaloneApiCall({
     journeyId: req.journeyId || null,
@@ -76,7 +76,7 @@ function audit({
     httpMethod: exchange?.method || httpMethod,
     endpointUrl: withoutQuery(exchange?.url || endpointUrl),
     status: error ? 'FAILED' : 'SUCCESS',
-    httpStatus: exchange?.status || error?.details?.httpStatus || null,
+    httpStatus: exchange?.status || error?.details?.httpStatus || httpStatus || null,
     durationMs: Date.now() - startedAt,
     requestPayload: maskIndusind(withoutCredentials(requestPayload !== undefined ? requestPayload : (exchange?.request ?? null))),
     responsePayload: maskIndusind(withoutCredentials(responsePayload !== undefined ? responsePayload : (exchange?.response ?? error?.details ?? null))),
@@ -208,6 +208,30 @@ function returnFields(req) {
   return out;
 }
 
+const RETURN_FIELD_NAME = /^[\w .-]{1,40}$/;
+// The shape startKyc gives a UNIQUEID ("TF" + time + random). Anything else a
+// return names is not echoed into the log.
+const OUR_UNIQUEID = /^TF[A-Z0-9]{12,30}$/;
+
+/**
+ * How a KYC return arrived, for the logs: content type, declared size, whether
+ * a body parser read anything, and the field names. Never a value: the
+ * post-back is a person's KYC record. IndusInd don't document the format, so
+ * this is what tells a return in an unread format (multipart/form-data,
+ * text/plain…) from one that never came.
+ */
+function kycReturnReceived(req, fields) {
+  const length = Number.parseInt(req.get('content-length') ?? '', 10);
+  return {
+    contentType: text(req.get('content-type')).slice(0, 100) || null,
+    bodyBytes: Number.isFinite(length) ? length : null,
+    bodyRead: isPlainObject(req.body) && Object.keys(req.body).length > 0,
+    fieldNames: Object.keys(fields).slice(0, 40)
+      .map((k) => String(k).trim())
+      .map((k) => (RETURN_FIELD_NAME.test(k) ? k : '[unusual name]')),
+  };
+}
+
 /**
  * ALL /indusind/kyc/return — IndusInd's document-upload page (Endpoint 2)
  * posting its result, through the buyer's browser. Recorded against our
@@ -216,18 +240,29 @@ function returnFields(req) {
 export function kycReturn(req, res) {
   const startedAt = Date.now();
   const fields = returnFields(req);
-  const uniqueId = text(fields.uniqueid) || null;
+  const uniqueId = text(sessions.kycReturnFields(fields).uniqueid) || null;
+  const received = kycReturnReceived(req, fields);
   let outcome = { record: null, page: null };
   try {
     outcome = sessions.recordKycReturn(fields);
   } catch (error) {
     logger.warn(`kyc return not recorded: ${error.message}`);
   }
-  void purchaseStore.recordKycReturn({ uniqueId, record: outcome.record, fields, durationMs: Date.now() - startedAt });
+  const httpStatus = outcome.page ? 303 : 200;
+
+  const arrived = `kyc return: ${req.method} ${received.contentType || '(no content type)'}, `
+    + `${received.bodyBytes ?? '?'} bytes, fields [${received.fieldNames.join(', ')}]`;
+  const shownId = uniqueId && OUR_UNIQUEID.test(uniqueId) ? uniqueId : (uniqueId ? '[not a UNIQUEID]' : 'none');
+  if (outcome.record) logger.info(`${arrived} → UNIQUEID ${shownId} recorded as ${outcome.record.status}`);
+  else logger.warn(`${arrived} → not matched to a KYC this server started (UNIQUEID ${shownId})`);
+
+  void purchaseStore.recordKycReturn({
+    uniqueId, record: outcome.record, fields, received, httpMethod: req.method, httpStatus, durationMs: Date.now() - startedAt,
+  });
   void audit({
-    req, apiName: INDUSIND_API_NAMES.KYC_RETURN, startedAt, httpMethod: req.method,
+    req, apiName: INDUSIND_API_NAMES.KYC_RETURN, startedAt, httpMethod: req.method, httpStatus,
     endpointUrl: config.indusind.kycReturnUrl, correlationId: uniqueId,
-    requestPayload: purchaseStore.kycReturnForLog(fields),
+    requestPayload: { received, fields: purchaseStore.kycReturnForLog(fields) },
     responsePayload: { recorded: Boolean(outcome.record), status: outcome.record?.status ?? null },
     error: outcome.record ? null : { code: 'UNKNOWN_UNIQUEID', message: 'KYC return for a UNIQUEID this server did not issue (or expired)' },
   });

@@ -173,13 +173,30 @@ export function recordCkycResult(uniqueId, { data, pan = null }) {
 }
 
 /**
+ * A KYC return's fields keyed by name trimmed and lower-cased, so "UniqueId",
+ * "UNIQUEID" and the kit's "kyc_process " (trailing space) all read as the
+ * documented lower-case name. The first non-empty value of a name wins.
+ */
+export function kycReturnFields(fields) {
+  const out = {};
+  if (!fields || typeof fields !== 'object') return out;
+  for (const [k, v] of Object.entries(fields)) {
+    const key = String(k).trim().toLowerCase();
+    if (!key || text(out[key])) continue;
+    out[key] = v;
+  }
+  return out;
+}
+
+/**
  * The document-upload page's post to /indusind/kyc/return
  * ("document for End point 2.pdf"): uniqueid, kyc_process, kyc_verified,
  * ckyc_no, id_type, …, the person's details. Returns the page to send the
  * buyer on to (or null when the attempt is not ours).
  */
 export function recordKycReturn(fields) {
-  const get = (k) => text(fields?.[k] ?? fields?.[`${k} `]); // the kit's sample has "kyc_process " etc.
+  const named = kycReturnFields(fields);
+  const get = (k) => text(named[k]);
   const uniqueId = get('uniqueid');
   const record = readRecord('kyc', uniqueId);
   if (!record) return { record: null, page: returnPage(null, config.indusind.frontendKycReturnUrl, KYC_RETURN_PAGE) };

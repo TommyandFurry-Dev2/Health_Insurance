@@ -648,6 +648,68 @@ await test('a KYC return for a UNIQUEID we never issued → the default page, re
   eq([r.status, r.headers.get('location')], [303, FRONT_KYC], 'redirect');
 });
 
+/** A fresh not-verified CKYC attempt: its kycToken and our UNIQUEID. */
+async function documentUploadAttempt() {
+  mockState.ckyc = 'not-found';
+  const r = await call('POST', '/indusind/ckyc', { PAN: PERSON.pan, DOB: '11-10-1988' });
+  mockState.ckyc = 'verified';
+  const token = r.json.data.kycToken;
+  return { token, uniqueid: token.split('.')[0] };
+}
+
+await test('KYC return as JSON with upper/mixed-case field names → recorded; logged with its shape, never its values', async () => {
+  const { token, uniqueid } = await documentUploadAttempt();
+  const n = logged.length;
+  const back = await call('POST', '/health/indusind/kyc/return', {
+    UniqueId: uniqueid, KYC_PROCESS: 'complete', Kyc_Verified: 'True', ID_TYPE: 'PAN', Mobile: PERSON.mobile, Email: PERSON.email,
+  });
+  eq([back.status, back.headers.get('location')], [303, FRONT_KYC], 'redirect');
+  const done = await call('GET', `/indusind/kyc/result/${token}`);
+  eq([done.json.data.status, done.json.data.method], ['VERIFIED', 'DOCUMENT_UPLOAD'], 'recorded');
+  const lines = logged.slice(n).join('\n');
+  assert(lines.includes('kyc return: POST application/json, '), `method and content type logged:\n${lines}`);
+  assert(lines.includes('fields [UniqueId, KYC_PROCESS, Kyc_Verified, ID_TYPE, Mobile, Email]'), `field names logged:\n${lines}`);
+  assert(lines.includes(`UNIQUEID ${uniqueid} recorded as VERIFIED`), `outcome logged:\n${lines}`);
+  assert(!lines.includes(PERSON.mobile) && !lines.includes(PERSON.email), 'no field value logged');
+});
+
+await test('KYC return by GET with a query string → recorded as documents pending; logged as a GET', async () => {
+  const { token, uniqueid } = await documentUploadAttempt();
+  const n = logged.length;
+  const back = await call('GET', `/health/indusind/kyc/return?uniqueid=${uniqueid}&kyc_process=pending&kyc_verified=false`);
+  eq([back.status, back.headers.get('location')], [303, FRONT_KYC], 'redirect');
+  eq((await call('GET', `/indusind/kyc/result/${token}`)).json.data.status, 'DOCUMENTS_PENDING', 'recorded');
+  const lines = logged.slice(n).join('\n');
+  assert(lines.includes('kyc return: GET (no content type), ? bytes, fields [uniqueid, kyc_process, kyc_verified]'), `logged:\n${lines}`);
+});
+
+await test('KYC return in a format no parser reads (text/plain) → the default page; its content type and size are logged', async () => {
+  const n = logged.length;
+  const body = 'uniqueid=TFNOTREADABLE00000';
+  const res = await fetch(`${APP}/indusind/kyc/return`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'text/plain' }, body });
+  eq([res.status, res.headers.get('location')], [303, FRONT_KYC], 'redirect');
+  const lines = logged.slice(n).join('\n');
+  assert(lines.includes(`kyc return: POST text/plain, ${body.length} bytes, fields [] → not matched to a KYC this server started (UNIQUEID none)`), `logged:\n${lines}`);
+});
+
+await test('the purchase-store log of a KYC return carries its real method and status, and only the verdict values', async () => {
+  const { kycReturnLogEntry } = await import('../src/services/indusindPurchaseStore.service.js');
+  const received = { contentType: 'text/plain', bodyBytes: 5, bodyRead: false, fieldNames: ['UniqueId', 'Mobile'] };
+  const unknown = kycReturnLogEntry({ uniqueId: 'TFX', record: null, fields: { UniqueId: 'TFX', Mobile: PERSON.mobile }, received, httpMethod: 'GET', httpStatus: 200 });
+  eq([unknown.httpMethod, unknown.httpStatus, unknown.direction, unknown.outcome, unknown.insurerStatus], ['GET', 200, 'INBOUND', 'FAILED', 'UNKNOWN_UNIQUEID'], 'unknown attempt');
+  eq(unknown.request, { received, fields: { UniqueId: 'TFX', Mobile: '[given]' } }, 'kept: the shape and the verdict fields only');
+  const ours = kycReturnLogEntry({ uniqueId: 'TFY', record: { status: 'VERIFIED' }, fields: {}, httpMethod: 'POST', httpStatus: 303 });
+  eq([ours.httpMethod, ours.httpStatus, ours.outcome, ours.insurerStatus], ['POST', 303, 'SUCCESS', 'VERIFIED'], 'recorded attempt');
+});
+
+await test('boot check: a local CKYC ReturnURL is flagged; a public https one is not', async () => {
+  const { loopbackReturnUrl } = await import('../src/config/validate.js');
+  eq([
+    'http://localhost:4000/indusind/kyc/return', 'http://127.0.0.1:4000/indusind/kyc/return', 'http://[::1]:4000/x',
+    'https://healthinsurance.tommyandfurry.com/health/indusind/kyc/return', 'https://example.trycloudflare.com/health/indusind/kyc/return', 'not a url',
+  ].map(loopbackReturnUrl), [true, true, true, false, false, false], 'flags');
+});
+
 await test('KYC result: a wrong secret or unknown token → 404', async () => {
   const [id] = kycToken.split('.');
   eq((await call('GET', `/indusind/kyc/result/${id}.wrongsecretwrongsecretwrong`)).status, 404, 'wrong secret');

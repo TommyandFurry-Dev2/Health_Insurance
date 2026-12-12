@@ -150,7 +150,7 @@ export function kycReturnForLog(fields) {
   const out = {};
   for (const [k, v] of Object.entries(fields)) {
     const key = String(k).trim();
-    out[key] = KYC_RETURN_KEPT.includes(key) ? String(v ?? '').slice(0, 100) : (v ? '[given]' : '');
+    out[key] = KYC_RETURN_KEPT.includes(key.toLowerCase()) ? String(v ?? '').slice(0, 100) : (v ? '[given]' : '');
   }
   return out;
 }
@@ -188,28 +188,40 @@ export function recordCkyc({ uniqueId, exchange, error, data }) {
   });
 }
 
+const kycReturnStatus = (record) => (record?.status === 'VERIFIED' ? 'VERIFIED' : (record?.status === 'DOCUMENTS_PENDING' ? 'PENDING' : 'REJECTED'));
+
+/**
+ * The log entry of one KYC return, as it arrived and as it was answered: the
+ * request's real method, the status this service answered (303 on to the
+ * website, or 200 for the neutral page) and how the body came (`received`:
+ * content type, size, field names; never a value).
+ */
+export function kycReturnLogEntry({ uniqueId, record, fields, received = null, httpMethod = 'POST', httpStatus = 303, durationMs = null }) {
+  return {
+    apiName: INDUSIND_API_NAMES.KYC_RETURN,
+    direction: 'INBOUND',
+    httpMethod,
+    endpointUrl: config.indusind.kycReturnUrl,
+    httpStatus,
+    outcome: record ? 'SUCCESS' : 'FAILED',
+    insurerStatus: record ? kycReturnStatus(record) : 'UNKNOWN_UNIQUEID',
+    correlationType: 'UNIQUE_ID',
+    correlationId: uniqueId || null,
+    durationMs,
+    // The post-back is a person's KYC record: its verdict fields only.
+    request: { received, fields: kycReturnForLog(fields) },
+    requestExact: null,
+    response: null,
+    errorCode: record ? null : 'UNKNOWN_UNIQUEID',
+    errorMessage: record ? null : 'KYC return for a UNIQUEID this server did not issue (or expired)',
+  };
+}
+
 /** The document-upload page's post-back (Endpoint 2), as recorded by the session store. */
-export function recordKycReturn({ uniqueId, record, fields, durationMs = null }) {
+export function recordKycReturn({ uniqueId, record, fields, received = null, httpMethod = 'POST', httpStatus = 303, durationMs = null }) {
   return guarded('kyc return', async () => {
-    const status = record?.status === 'VERIFIED' ? 'VERIFIED' : (record?.status === 'DOCUMENTS_PENDING' ? 'PENDING' : 'REJECTED');
-    await writeLog({
-      apiName: INDUSIND_API_NAMES.KYC_RETURN,
-      direction: 'INBOUND',
-      httpMethod: 'POST',
-      endpointUrl: config.indusind.kycReturnUrl,
-      httpStatus: 303,
-      outcome: record ? 'SUCCESS' : 'FAILED',
-      insurerStatus: record ? status : 'UNKNOWN_UNIQUEID',
-      correlationType: 'UNIQUE_ID',
-      correlationId: uniqueId || null,
-      durationMs,
-      // The post-back is a person's KYC record: its verdict fields only.
-      request: kycReturnForLog(fields),
-      requestExact: null,
-      response: null,
-      errorCode: record ? null : 'UNKNOWN_UNIQUEID',
-      errorMessage: record ? null : 'KYC return for a UNIQUEID this server did not issue (or expired)',
-    });
+    const status = kycReturnStatus(record);
+    await writeLog(kycReturnLogEntry({ uniqueId, record, fields, received, httpMethod, httpStatus, durationMs }));
     if (!record || !uniqueId) return null;
     await store.withPurchaseLock(`${INSURER}:kyc:${uniqueId}`, async (connection) => {
       const run = db.runner(connection);
