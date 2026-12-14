@@ -8,6 +8,11 @@
 //   npm run my-policies -- --days 90
 //   npm run my-policies -- --send                send the issued ones to insuranceapi
 //   npm run my-policies -- --ref X --send        just that one
+//   … --send --env prod                          the insurer system that issued them, for the
+//                                                PDF folder (default: read from the configured host;
+//                                                ICICI cannot be told outside a request: say it)
+//
+// --send also queues each issued policy's PDF for our bucket (npm run policy-pdfs).
 //
 // Reads nivabupa_api_transactions only, and without --send changes nothing.
 // --send may be repeated: insuranceapi updates the same row.
@@ -19,13 +24,14 @@ import { parseArgs } from 'node:util';
 
 import db from '../src/db/index.js';
 import * as myPolicies from '../src/services/myPolicies.service.js';
+import * as policyPdf from '../src/services/policyPdf.service.js';
 import { ADAPTERS, API_NAMES, readCall } from '../src/services/policyAdapters.js';
 import { policyBody } from '../src/services/policyRecorder.service.js';
 
 const { values: args } = parseArgs({
   options: {
     insurer: { type: 'string' }, mobile: { type: 'string' }, ref: { type: 'string' },
-    days: { type: 'string', default: '30' }, send: { type: 'boolean' }, help: { type: 'boolean' },
+    days: { type: 'string', default: '30' }, send: { type: 'boolean' }, env: { type: 'string' }, help: { type: 'boolean' },
   },
 });
 
@@ -63,7 +69,7 @@ export function fold(rows) {
 
 async function main() {
   if (args.help) {
-    console.log('Usage: npm run my-policies -- [--insurer X] [--mobile N] [--ref X] [--days N] [--send]');
+    console.log('Usage: npm run my-policies -- [--insurer X] [--mobile N] [--ref X] [--days N] [--send [--env uat|prod]]');
     return;
   }
   const days = Number.parseInt(args.days, 10);
@@ -93,6 +99,10 @@ async function main() {
       const r = await myPolicies.recordHealthPolicy(body);
       note = r.ok ? `sent: ${r.data?.action || 'saved'}` : `NOT sent: ${r.status || ''} ${r.reason}`;
       if (!r.ok) process.exitCode = 1;
+      if (r.ok && p.state === 'issued') {
+        const queued = policyPdf.queue({ insurer: p.adapter.key, ref: p.ref, policyNumber: p.policyNumber, environment: args.env });
+        if (queued) note += `, PDF queued (${queued.environment})`;
+      }
     } else if (body) note = 'ready to send (--send)';
     const when = p.at instanceof Date ? p.at.toISOString().slice(0, 16).replace('T', ' ') : String(p.at);
     console.log([when, p.adapter.name.padEnd(16), p.state.padEnd(8), `ref ${p.ref}`, `policy ${p.policyNumber || '-'}`, masked(p.buyer?.mobile), note].filter(Boolean).join('  '));

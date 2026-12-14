@@ -30,6 +30,7 @@ after(() => server.close());
 process.env.MY_POLICIES_INTAKE_URL = `http://127.0.0.1:${server.address().port}/api/internal/health-policies`;
 process.env.HEALTH_POLICY_SECRET = 'test-secret';
 process.env.MY_POLICIES_STORE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'my-policies-'));
+process.env.MY_POLICIES_PDF_STORE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'my-policies-pdf-'));
 process.env.MY_POLICIES_INTAKE_TIMEOUT_MS = '2000';
 process.env.NIVABUPA_DB_HOST = '127.0.0.1';
 process.env.NIVABUPA_DB_PORT = '1';

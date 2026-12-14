@@ -22,6 +22,7 @@ import axios from 'axios';
 
 import config from '../config/env.js';
 import * as store from './myPoliciesStore.service.js';
+import * as policyPdf from './policyPdf.service.js';
 
 const SECRET_HEADER = 'X-Health-Policy-Secret';
 
@@ -187,6 +188,10 @@ export function recordInBackground(label, body) {
     return Promise.resolve({ ok: false, reason: 'no_body' });
   }
   const outline = `${body.insurer}:${body.reference} ${body.stage}${body.numberKind ? ' (code)' : ''}`;
+  // An issued policy (not just Niva Bupa's policy code): its PDF goes into our bucket too.
+  if (body.stage === 'issued' && body.numberKind !== 'code' && body.policyNumber) {
+    policyPdf.queue({ insurer: body.insurer, ref: body.reference, policyNumber: body.policyNumber });
+  }
   return recordHealthPolicy(body).then((result) => {
     if (result.ok) console.log(`📋 My Policies (${label}): ${outline} → ${result.data?.action || 'saved'}`);
     else console.warn(`⚠️  My Policies (${label}): ${outline} not saved: ${result.status || ''} ${result.reason}`.replace(/\s+/g, ' '));

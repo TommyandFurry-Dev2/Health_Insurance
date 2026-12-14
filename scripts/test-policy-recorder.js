@@ -27,6 +27,9 @@ after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); 
 process.env.MY_POLICIES_INTAKE_URL = `http://127.0.0.1:${server.address().port}/api/internal/health-policies`;
 process.env.HEALTH_POLICY_SECRET = 'test-secret';
 process.env.MY_POLICIES_STORE_DIR = dir;
+const pdfDir = fs.mkdtempSync(path.join(os.tmpdir(), 'policy-recorder-pdf-'));
+after(() => fs.rmSync(pdfDir, { recursive: true, force: true }));
+process.env.MY_POLICIES_PDF_STORE_DIR = pdfDir;
 process.env.NIVABUPA_DB_HOST = '127.0.0.1';
 process.env.NIVABUPA_DB_PORT = '1';
 
@@ -42,7 +45,7 @@ const journeyService = await import('../src/services/journey.service.js');
 const logs = [];
 for (const m of ['log', 'warn']) console[m] = (...a) => logs.push(a.join(' '));
 
-const clear = () => { for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f)); };
+const clear = () => { for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true, force: true }); };
 beforeEach(() => { received.length = 0; status = 200; clear(); });
 
 const ok = (apiName, requestPayload, responsePayload) => ({ apiName, status: 'SUCCESS', requestPayload, responsePayload });
