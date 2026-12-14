@@ -39,6 +39,7 @@
     "test:galaxy": "node scripts/test-galaxy.js",
     "test:galaxy-keys": "node scripts/test-galaxy-keys.js",
     "galaxy:keys": "node scripts/galaxy-keys.js",
+    "test:indusind": "node scripts/test-indusind.js",
     "uat:chola:apd": "node --import ./src/apiLogRegister.js scripts/uat-chola-apd.js",
     "test:nivabupa-kyc": "node scripts/test-nivabupa-kyc.js",
     "smoke:nivabupa-kyc": "node scripts/smoke-nivabupa-kyc.js",

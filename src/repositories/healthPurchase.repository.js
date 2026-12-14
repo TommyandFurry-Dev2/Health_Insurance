@@ -244,6 +244,7 @@ export async function insertDocument(run, columns) {
 const API_LOG_TABLES = new Set([
   'health_niva_api_logs', 'health_iffco_api_logs', 'health_fg_api_logs',
   'health_icici_api_logs', 'health_chola_api_logs', 'health_galaxy_api_logs',
+  'health_indusind_api_logs',
 ]);
 
 export async function insertApiLog(run, table, columns) {

@@ -22,6 +22,7 @@ import { ITGI_API_NAMES } from '../constants/itgi.constants.js';
 import { ICICI_API_NAMES } from '../constants/icici.constants.js';
 import { CHOLA_API_NAMES, CHOLA_PROPOSAL_STATUS } from '../constants/chola.constants.js';
 import { GALAXY_PAYMENT_STATUS } from '../constants/galaxy.constants.js';
+import { INDUSIND_RELATIONSHIP } from '../constants/indusind.constants.js';
 import { POLICY_STATUS } from '../constants/journey.constants.js';
 import * as policyRepo from '../repositories/policy.repository.js';
 import * as proposalRepo from '../repositories/proposal.repository.js';
@@ -253,6 +254,51 @@ const galaxy = {
   },
 };
 
+// ── IndusInd General: ProposalNo, from the proposal to ProposalStatus ───────
+// The audit rows are masked, so the IndusInd controller observes these two
+// itself: the proposal it sent with IndusInd's answer, and a ProposalStatus
+// answer carrying a PolicyNumber (the browser's payment return never counts).
+export const INDUSIND_BUYER = 'INDUSIND_PROPOSAL_BUYER';
+export const INDUSIND_ISSUED = 'INDUSIND_POLICY_ISSUED';
+
+// IndusInd's Gender master: 0 male, 1 female.
+const indusindGender = (v) => ({ 0: 'M', 1: 'F' }[text(v)] || '');
+
+const indusind = {
+  key: 'indusind',
+  name: 'IndusInd General',
+  router: 'createIndusindRouter',
+  calls: {
+    [INDUSIND_BUYER]: ({ requestPayload: q, responsePayload: a }) => {
+      const c = q?.ClientDetails || {};
+      const risk = q?.RiskDetails || {};
+      return {
+        type: 'buyer',
+        ref: text(a?.proposalNo),
+        buyer: {
+          mobile: text(c.MobileNo),
+          email: text(c.Email),
+          holder: name(c.FirstName || c.ForeName, c.LastName), // ForeName: IndusInd's samples
+          premium: money(a?.premium?.finalPremium),
+          plan: a?.product === 'GAIN' ? 'IndusInd Health Gain' : 'IndusInd Health Infinity',
+          cover: money(risk.SumInsured),
+          insured: list(q?.InsuredDetailsList).map((m) => person({
+            fullName: name(m.FirstName, m.LastName),
+            relation: INDUSIND_RELATIONSHIP[text(m.RelationshipWithProposerID)] || '',
+            dob: m.DOB,
+            gender: indusindGender(m.Gender),
+          })),
+          startDate: day(q?.Policy?.PolicyStartDate),
+          endDate: day(q?.Policy?.PolicyEndDate),
+        },
+      };
+    },
+    [INDUSIND_ISSUED]: ({ responsePayload: a }) => (
+      a?.policyNumber ? { type: 'issued', ref: text(a.proposalNo), policyNumber: text(a.policyNumber) } : null
+    ),
+  },
+};
+
 // ── Niva Bupa: SOURCING_APPNO, then their POLICY_CODE ───────────────────────
 const nivabupa = {
   key: 'nivabupa',
@@ -277,7 +323,7 @@ const nivabupa = {
   },
 };
 
-export const ADAPTERS = [iffco, icici, chola, fg, galaxy, nivabupa];
+export const ADAPTERS = [iffco, icici, chola, fg, galaxy, indusind, nivabupa];
 
 const BY_API_NAME = new Map(ADAPTERS.flatMap((adapter) => Object.keys(adapter.calls).map((api) => [api, adapter])));
 
