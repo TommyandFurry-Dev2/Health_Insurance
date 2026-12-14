@@ -429,6 +429,27 @@ export function createGalaxyRouter() {
 //   * no rate limiting — the two return URLs must never answer 429.
 //   * urlencoded as well as JSON — the document-upload page's post-back format
 //     is not documented.
+//   * the KYC return's access-log line hides its query string (see below).
+//
+// IndusInd's document-upload page may bring a person's KYC details back in the
+// query string of the KYC return (its post-back format is not documented), so
+// that path's access-log line shows the path and "?[query hidden]" instead.
+// Every other IndusInd path is logged by logRequest exactly as before.
+const INDUSIND_KYC_RETURN_PATH = /\/indusind\/kyc\/return\/?$/i;
+
+function logIndusindRequest(req, res, next) {
+  const url = String(req.originalUrl || '');
+  const queryAt = url.indexOf('?');
+  const pathOnly = queryAt === -1 ? url : url.slice(0, queryAt);
+  if (!INDUSIND_KYC_RETURN_PATH.test(pathOnly)) return logRequest(req, res, next);
+  const startedAt = Date.now();
+  const shown = queryAt === -1 ? pathOnly : `${pathOnly}?[query hidden]`;
+  res.on('finish', () => {
+    console.log(`[${new Date().toISOString()}] ${req.method} ${shown} → ${res.statusCode} (${Date.now() - startedAt}ms)`);
+  });
+  return next();
+}
+
 export function createIndusindRouter() {
   const router = express.Router();
 
@@ -437,7 +458,7 @@ export function createIndusindRouter() {
     cors(corsOptions()),
     express.json({ limit: config.indusind.inboundBodyLimit }),
     express.urlencoded({ extended: false, limit: config.indusind.inboundBodyLimit }),
-    logRequest,
+    logIndusindRequest,
   );
 
   // Optional journey identity, as on the other routers; it deletes journeyId /
