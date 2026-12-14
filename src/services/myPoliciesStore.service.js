@@ -15,7 +15,6 @@ import path from 'node:path';
 import config from '../config/env.js';
 
 const key = () => crypto.createHash('sha256').update(`my-policies-store|${config.myPolicies.secret}`).digest();
-const fileOf = (id) => path.join(config.myPolicies.storeDir, `${crypto.createHash('sha256').update(id).digest('hex').slice(0, 40)}.bin`);
 
 function seal(value) {
   const iv = crypto.randomBytes(12);
@@ -40,28 +39,34 @@ function readFile(file) {
 
 export const idOf = (insurer, ref) => `${insurer}:${ref}`;
 
-export function load(id) {
-  return readFile(fileOf(id));
+/**
+ * The same kind of store in another folder: `dirOf()` gives the folder (read on
+ * every call, so tests can move it). policyPdf.service.js keeps its queue in one.
+ */
+export function createStore(dirOf) {
+  const fileOf = (id) => path.join(dirOf(), `${crypto.createHash('sha256').update(id).digest('hex').slice(0, 40)}.bin`);
+  return {
+    load: (id) => readFile(fileOf(id)),
+    save(record) {
+      fs.mkdirSync(dirOf(), { recursive: true, mode: 0o700 });
+      const file = fileOf(record.id);
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, seal({ ...record, updatedAt: new Date().toISOString() }), { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    },
+    remove: (id) => fs.rmSync(fileOf(id), { force: true }),
+    all() {
+      let files = [];
+      try {
+        files = fs.readdirSync(dirOf()).filter((f) => f.endsWith('.bin'));
+      } catch {
+        return [];
+      }
+      return files.map((f) => readFile(path.join(dirOf(), f))).filter(Boolean);
+    },
+  };
 }
 
-export function save(record) {
-  fs.mkdirSync(config.myPolicies.storeDir, { recursive: true, mode: 0o700 });
-  const file = fileOf(record.id);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, seal({ ...record, updatedAt: new Date().toISOString() }), { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
+const policies = createStore(() => config.myPolicies.storeDir);
 
-export function remove(id) {
-  fs.rmSync(fileOf(id), { force: true });
-}
-
-export function all() {
-  let files = [];
-  try {
-    files = fs.readdirSync(config.myPolicies.storeDir).filter((f) => f.endsWith('.bin'));
-  } catch {
-    return [];
-  }
-  return files.map((f) => readFile(path.join(config.myPolicies.storeDir, f))).filter(Boolean);
-}
+export const { load, save, remove, all } = policies;

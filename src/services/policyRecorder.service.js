@@ -21,6 +21,7 @@
 import config from '../config/env.js';
 import * as myPolicies from './myPolicies.service.js';
 import * as store from './myPoliciesStore.service.js';
+import * as policyPdf from './policyPdf.service.js';
 import { readCall } from './policyAdapters.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -94,6 +95,9 @@ function apply(adapter, event) {
     console.warn(`⚠️  My Policies: ${id} is issued but its buyer was never seen here; not sent. See: npm run my-policies`);
     return false;
   }
+  // Its PDF, into our bucket once insuranceapi has the policy (policyPdf.service.js).
+  // Queued here, inside the insurer's request, so ICICI's environment is still known.
+  policyPdf.queue({ insurer: adapter.key, ref, policyNumber });
   return true;
 }
 

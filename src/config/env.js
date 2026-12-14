@@ -968,6 +968,17 @@ const config = {
     // purchases and policies not yet accepted, encrypted, and how often to resend.
     storeDir: process.env.MY_POLICIES_STORE_DIR || 'data/my-policies',
     retryMinutes: Number(process.env.MY_POLICIES_RETRY_MINUTES) || 5,
+    // Policy PDFs (services/policyPdf.service.js): each issued policy's PDF is
+    // fetched from the insurer and sent to insuranceapi, which keeps it in our
+    // bucket (<uat|prod>/health/<insurer>/…). The queue of PDFs still to send:
+    pdfStoreDir: process.env.MY_POLICIES_PDF_STORE_DIR || 'data/my-policies-pdf',
+    // Which insurer system issued a policy is read from its configured host
+    // (a host with uat/test/sit/stag/sandbox/preprod/dev in it = uat). When a
+    // host can't tell, say it here: 'itgi=prod,fg=uat'. ICICI is told per
+    // request and IndusInd by INDUSIND_ENVIRONMENT; this overrides them too.
+    pdfEnvironments: process.env.MY_POLICIES_PDF_ENVIRONMENTS || '',
+    // Give up on a PDF after this many days of tries (logged; the script can try again).
+    pdfMaxDays: numberEnvOr('MY_POLICIES_PDF_MAX_DAYS', 14),
   },
 
   // Health purchase store (migrations 008–014, services/healthPurchase.service.js).
