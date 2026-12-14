@@ -75,6 +75,16 @@ router.all('/galaxy-health/payment/return', controller.paymentReturn);
 // What the /galaxy-return page reads, by GHI's orderId.
 router.get('/galaxy-health/payment/status/:orderId', controller.paymentStatus);
 
+// ── Policy: GHI's "Proposal Consumer Callback" ──────────────────────────────
+//
+// ⚠️ GHI hold these two URLs too. Once a paid proposal is converted to a
+// policy, GHI POST { referenceNo, policyNo, orderId?, refId? } with a Bearer
+// token; the policy number is recorded on the order (status above) and sent to
+// My Policies. The token is the payment token API's (same credentials and
+// tokens), answered here in the shape GHI's spec shows.
+router.post('/galaxy-health/policy/token', controller.policyToken);
+router.post('/galaxy-health/policy/callback', controller.policyCallback);
+
 // ── Ops: GHI key rotation ───────────────────────────────────────────────────
 // Never called by the website. Each getCurrentPubKey registers a new NovaCred
 // key with GHI and uses one of GHI's 3 a day. X-Ops-Key guarded, and switched

@@ -9,7 +9,7 @@ import { galaxyLog as logger, configError, galaxyError } from '../helpers/galaxy
 import { GxCrypto } from '../helpers/galaxyCrypto.helper.js';
 import * as galaxyApi from './galaxyApi.service.js';
 import { galaxyClient } from './galaxyClient.service.js';
-import { GALAXY_ORDER, GALAXY_RESULT } from './policyAdapters.js';
+import { GALAXY_ORDER, GALAXY_POLICY, GALAXY_RESULT } from './policyAdapters.js';
 import { observe } from './policyRecorder.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -27,6 +27,11 @@ import { observe } from './policyRecorder.service.js';
 //                   /galaxy-return page with ?ref=<orderId>.
 //   status        → GET /galaxy-health/payment/status/:orderId, what the
 //                   /galaxy-return page reads.
+//   policy        → POST /galaxy-health/policy/callback, server to server, with
+//                   a token from the same token API (or /policy/token, the
+//                   same token in the shape GHI's "Proposal Consumer Callback"
+//                   spec shows). GHI's policy number once the paid proposal is
+//                   converted to a policy (by hand on UAT). See "Policy callback".
 //
 // GHI's createOrder spec lists the result's fields (proposalNo, payment_id,
 // currency, datetime, order_id, status CHARGED | PENDING_VBV |
@@ -259,10 +264,15 @@ function saveOrder(order) {
 function findOrder({ orderId, proposalNo }) {
   if (orderId) return getOrder(orderId);
   if (!proposalNo) return null;
+  return ordersForProposal(proposalNo)[0] || null;
+}
+
+/** Every order this server holds for a proposal number, newest first. */
+function ordersForProposal(proposalNo) {
   let files = [];
-  try { files = fs.readdirSync(dir('orders')).filter((f) => f.endsWith('.json')); } catch { return null; }
+  try { files = fs.readdirSync(dir('orders')).filter((f) => f.endsWith('.json')); } catch { return []; }
   return files.map((f) => readJson(dir('orders', f))).filter((o) => o && o.proposalNumber === proposalNo)
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0] || null;
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
 /**
@@ -798,9 +808,186 @@ export function receiveRedirect(req) {
  * callback answers with an error the sender can act on.
  */
 export function noteUnreadBody(via, req, error) {
-  logger.error(`payment ${via}: body not read (${error.type || error.message}); not stored`, {
+  const route = via === 'policy callback' ? via : `payment ${via}`;
+  logger.error(`${route}: body not read (${error.type || error.message}); not stored`, {
     contentType: req.headers['content-type'] || null, contentLength: req.headers['content-length'] || null,
   });
+}
+
+// ── Policy callback (GHI's "Proposal Consumer Callback") ────────────────────
+//
+// GHI's spec (Proposal Consumer Callback, DRAFT, received 14 Dec 2026): once a
+// proposal is converted to a policy (by hand on UAT, GHI's mail of 12 Dec
+// 2026), GHI POST, as JSON,
+//
+//   referenceNo  M  the reference number passed to createOrder: our proposal number
+//   policyNo     M  GHI's policy number
+//   orderId      O  createOrder's order id
+//   refId        O  saveFullProposal's refId
+//
+// with "Authorization: Bearer <token>" from a token API of ours, and expect
+// { statusCode: "200", statusDescription: "OK" }. The token is the payment
+// token (same credentials, same tokens): /policy/token answers it in the shape
+// the spec shows, /payment/token in the shape GHI's payment callback already
+// reads. A token from either is accepted by both callbacks.
+//
+// The policy is recorded on our order for that proposal, never guessed:
+//   * with orderId: that order, which must be for referenceNo
+//   * without: the proposal's CHARGED order (the newest), else its newest order
+//   * refId, when both sides have one, must be the order's
+// Once recorded it is kept: the same number again is a duplicate (200); another
+// number for an order that has one is refused (409) for a person to check with
+// GHI. Every request is captured before anything is decided, like the payment
+// callback, so a refused or unmatched one is still on disk.
+
+/** POST /policy/token: the payment token, in the spec's response shape. Throws 401/503 like issueToken. */
+export function issuePolicyToken(req, now = Date.now()) {
+  const { access_token: accessToken, expires_in: expiresIn, token_type: tokenType } = issueToken(req, now);
+  return { statusCode: '200', statusDescription: 'OK', access_token: accessToken, expires_in: expiresIn, token_type: tokenType };
+}
+
+// GHI's sample: referenceNo Q11250000045398, policyNo P11250000002482; STRING[50]
+// in the spec. "/" is allowed: other insurers' policy numbers carry it.
+const POLICY_REF_RE = /^[A-Za-z0-9][A-Za-z0-9/._-]{0,49}$/;
+const REF_ID_RE = /^[A-Za-z0-9_-]{1,50}$/;
+
+/**
+ * The policy callback's fields, names compared without case or punctuation.
+ * GHI's payment callback named the proposal number otherwise than its spec did
+ * (refNo), so the usual spellings are read for it here too.
+ */
+function policyFieldsOf(value) {
+  const o = Array.isArray(value) ? value[0] : value;
+  if (!o || typeof o !== 'object') return null;
+  const keys = Object.keys(o);
+  const get = (...names) => {
+    for (const name of names) {
+      const key = keys.find((k) => k.toLowerCase().replace(/[^a-z]/g, '') === name);
+      if (key === undefined || o[key] === null || o[key] === undefined || typeof o[key] === 'object') continue;
+      const v = String(o[key]).trim();
+      if (v) return v;
+    }
+    return null;
+  };
+  return {
+    referenceNo: get('referenceno', 'refno', 'proposalno', 'proposalnumber'),
+    policyNo: get('policyno', 'policynumber'),
+    orderId: get('orderid'),
+    refId: get('refid'),
+  };
+}
+
+/** Why the fields cannot be recorded as they are, or null. */
+function policyFieldsProblem(f) {
+  const missing = [!f.referenceNo && 'referenceNo', !f.policyNo && 'policyNo'].filter(Boolean);
+  if (missing.length) return `${missing.join(' and ')} missing`;
+  if (!POLICY_REF_RE.test(f.referenceNo)) return 'referenceNo is not a reference number';
+  if (!POLICY_REF_RE.test(f.policyNo)) return 'policyNo is not a policy number';
+  if (f.orderId && !isValidOrderId(f.orderId)) return 'orderId is not an order reference';
+  if (f.refId && !REF_ID_RE.test(f.refId)) return 'refId is not a refId';
+  return null;
+}
+
+/**
+ * The order a policy callback is for, and why it may not be recorded there:
+ * { order, refusal } — refusal null, or { status, code, note }.
+ */
+function orderForPolicy(f) {
+  let order;
+  if (f.orderId) {
+    order = getOrder(f.orderId);
+    if (!order) return { order: null, refusal: { status: 404, code: 'NOT_FOUND', note: 'no order with this orderId on this server' } };
+    if (order.proposalNumber !== f.referenceNo) return { order, refusal: { status: 409, code: 'CONFLICT', note: 'orderId is for another referenceNo' } };
+  } else {
+    const all = ordersForProposal(f.referenceNo);
+    order = all.find((o) => o.status === GALAXY_PAYMENT_STATUS.CHARGED) || all[0] || null;
+    if (!order) return { order: null, refusal: { status: 404, code: 'NOT_FOUND', note: 'no order for this referenceNo on this server' } };
+  }
+  if (f.refId && order.refId && f.refId !== order.refId) {
+    return { order, refusal: { status: 409, code: 'CONFLICT', note: 'refId is not this order\'s' } };
+  }
+  const recorded = order.policy?.policyNumber;
+  if (recorded && recorded !== f.policyNo) {
+    return { order, refusal: { status: 409, code: 'CONFLICT', note: 'another policy number is already recorded for this order' } };
+  }
+  return { order, refusal: null };
+}
+
+/** The order with one policy callback's event, and its policy when `applied`. */
+function withPolicy(order, fields, { applied, note, captureFile }) {
+  const at = new Date().toISOString();
+  const event = {
+    at, via: 'policy-callback', scheme: 'plain', trusted: true, policyNo: fields.policyNo,
+    applied, ...(note ? { note } : {}), captureFile,
+  };
+  const updated = { ...order, events: [...(order.events || []), event].slice(-50) };
+  if (applied) {
+    // GHI's callback carries no policy dates.
+    updated.policy = { policyNumber: fields.policyNo, startDate: null, endDate: null, via: 'callback', receivedAt: at, captureFile };
+  }
+  return updated;
+}
+
+const sentence = (note) => `${note.charAt(0).toUpperCase()}${note.slice(1)}.`;
+
+/**
+ * The policy callback. In this order:
+ *   1. capture the request as received  — not stored → 500, never acknowledged
+ *   2. Bearer token                     — missing/invalid → 401
+ *   3. the body                         — empty or malformed JSON → 400, a type
+ *                                         this service does not read → 415
+ *   4. referenceNo and policyNo         — missing or malformed → 400
+ *   5. the order                        — none on this server → 404; one that
+ *                                         contradicts it → 409 (orderForPolicy)
+ *   6. record the policy, tell My Policies → 200 { statusCode: '200', statusDescription: 'OK' }
+ *
+ * A refusal is thrown with its status and code; the controller answers it in
+ * GHI's shape. A policy on an order not (yet) marked paid is still recorded —
+ * GHI issued it — and logged as a warning: the payment needs checking with GHI.
+ */
+export function receivePolicyCallback(req) {
+  const info = readBody(req);
+  const captureFile = capture('policy', req, info);
+  if (!captureFile) {
+    throw refused(500, 'NOT_STORED', 'The policy callback could not be stored; nothing was processed. Please send it again.', null);
+  }
+  if (!hasValidToken(req)) {
+    logger.warn('policy callback refused: no valid Bearer token from the token API', { captureFile });
+    throw refused(401, 'UNAUTHORIZED', 'A valid Bearer token from the token API is required.', captureFile);
+  }
+  const refuse = (status, code, message, extra = {}) => {
+    logger.warn(`policy callback refused: ${code}`, { contentType: info.type || null, bodyBytes: info.raw ? info.raw.length : 0, ...extra, captureFile });
+    return refused(status, code, message, captureFile);
+  };
+  if (info.problem === 'empty') throw refuse(400, 'EMPTY_PAYLOAD', 'The policy callback has no body.');
+  if (info.problem === 'malformed-json') throw refuse(400, 'MALFORMED_JSON', 'The body is declared as JSON but is not valid JSON.');
+  if (info.problem === 'unsupported-content-type') {
+    throw refuse(415, 'UNSUPPORTED_CONTENT_TYPE', `Content-Type "${info.type || '(none)'}" is not read here. Send application/json.`);
+  }
+  const fields = policyFieldsOf(Object.keys(info.body).length ? info.body : parseText(info.text)) || {};
+  const problem = policyFieldsProblem(fields);
+  // Names only, never values: what to map if GHI send other field names.
+  if (problem) throw refuse(400, 'INVALID_FIELDS', sentence(problem), { fieldNames: Object.keys(info.body || {}).slice(0, 20) });
+
+  const { order, refusal } = orderForPolicy(fields);
+  const ids = { referenceNo: fields.referenceNo, policyNo: fields.policyNo, orderId: order?.orderId || fields.orderId || null };
+  if (refusal) {
+    if (order) saveOrder(withPolicy(order, fields, { applied: false, note: refusal.note, captureFile }));
+    throw refuse(refusal.status, refusal.code, `${sentence(refusal.note)} The callback is stored.`, { ...ids, note: refusal.note });
+  }
+  const duplicate = order.policy?.policyNumber === fields.policyNo;
+  const unpaid = order.status !== GALAXY_PAYMENT_STATUS.CHARGED;
+  const note = duplicate ? 'duplicate' : unpaid ? `order is ${order.status}, not CHARGED` : null;
+  saveOrder(withPolicy(order, fields, { applied: !duplicate, note, captureFile }));
+  if (duplicate) {
+    logger.info('policy callback received again (duplicate): nothing changed', { ...ids, captureFile });
+  } else {
+    void observe({ apiName: GALAXY_POLICY, responsePayload: { orderId: order.orderId, policyNumber: fields.policyNo } });
+    (unpaid ? logger.warn : logger.info)(unpaid ? 'policy recorded on an order not marked paid: check the payment with GHI' : 'policy recorded', {
+      ...ids, orderStatus: order.status, captureFile,
+    });
+  }
+  return { statusCode: '200', statusDescription: 'OK' };
 }
 
 // ── Replaying a stored callback ─────────────────────────────────────────────
@@ -904,16 +1091,15 @@ const lastAt = (order, via) => {
 };
 
 /**
- * The order's issued policy, from what has been recorded on the order as
- * `policy` — never derived from the payment. NOTHING records it yet: GHI have
- * given no way to learn the policy number after CHARGED (no policy callback
- * specification, no policy or status API; docs/galaxy.md, open items). So this
- * is null for every order until that exists.
+ * The order's issued policy, as GHI's policy callback recorded it on the order
+ * (receivePolicyCallback) — never derived from the payment. Null until then.
+ * GHI's callback carries no dates, so startDate/endDate are null; receivedAt is
+ * when the callback came.
  */
 function policyOf(order) {
   const p = order.policy;
   if (!p || typeof p.policyNumber !== 'string' || !p.policyNumber.trim()) return null;
-  return { policyNumber: p.policyNumber.trim(), startDate: p.startDate || null, endDate: p.endDate || null, issuedAt: p.issuedAt || null };
+  return { policyNumber: p.policyNumber.trim(), startDate: p.startDate || null, endDate: p.endDate || null, receivedAt: p.receivedAt || null };
 }
 
 /**
@@ -924,9 +1110,9 @@ function policyOf(order) {
  *   amount          the amount the order was created for, in rupees (ours)
  *   payment         the result that set `status`, as GHI sent it (null until one did);
  *                   via "replay" when it was applied later from the stored callback
- *   policy          null until an issued policy is recorded (see policyOf)
- *   lastEventAt     the last callback or redirect seen for the order
- *   lastCallbackAt  the last callback seen for it (applied or not)
+ *   policy          null until GHI's policy callback recorded one (see policyOf)
+ *   lastEventAt     the last callback (payment or policy) or redirect seen for the order
+ *   lastCallbackAt  the last payment callback seen for it (applied or not)
  */
 export function paymentStatus(orderId) {
   if (!isValidOrderId(orderId)) return null;

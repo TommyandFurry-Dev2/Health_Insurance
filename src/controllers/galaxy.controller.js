@@ -122,6 +122,43 @@ export function paymentCallback(req, res) {
   }
 }
 
+// ── Policy: GHI's "Proposal Consumer Callback" ──────────────────────────────
+// Answered in the spec's shape, refusals too: { statusCode, statusDescription },
+// statusCode being the HTTP status as a string, as in GHI's sample ("200").
+
+/** A refusal in GHI's shape, with our code and the capture's name to reconcile by. */
+function respondToGhi(res, error) {
+  const status = error.galaxy ? error.status : 500;
+  if (!error.galaxy) console.error(`[galaxy] policy route failed: ${error.message}`);
+  return res.status(status).json({
+    statusCode: String(status),
+    statusDescription: error.galaxy ? error.message : 'The request could not be processed. Please send it again.',
+    errorCode: error.galaxy ? error.code : 'INTERNAL_ERROR',
+    ...(error.details?.reference ? { reference: error.details.reference } : {}),
+  });
+}
+
+// POST /galaxy-health/policy/token — the payment token API's credentials and
+// token, answered as the spec's sample: { statusCode, statusDescription,
+// access_token, expires_in, token_type }.
+export function policyToken(req, res) {
+  try {
+    return res.status(200).json(galaxyPayment.issuePolicyToken(req));
+  } catch (error) {
+    return respondToGhi(res, error);
+  }
+}
+
+// POST /galaxy-health/policy/callback — GHI's server, with the Bearer token,
+// once a proposal is converted to a policy. Captured before anything else.
+export function policyCallback(req, res) {
+  try {
+    return res.status(200).json(galaxyPayment.receivePolicyCallback(req));
+  } catch (error) {
+    return respondToGhi(res, error);
+  }
+}
+
 // /galaxy-health/payment/return — the buyer's browser after GHI's payment page.
 // Always sends the buyer on (303) when a page is known: a dead end here is a
 // buyer who paid and sees an error.
@@ -157,7 +194,8 @@ function sendNeutralReturnPage(res) {
  */
 export function paymentBodyError(err, req, res, next) {
   // originalUrl, not req.path: under router.use(paths, …) req.path is relative to the mount.
-  const via = req.originalUrl.split('?')[0].endsWith('/payment/callback') ? 'callback' : 'return';
+  const url = req.originalUrl.split('?')[0];
+  const via = url.endsWith('/payment/callback') ? 'callback' : url.endsWith('/policy/callback') ? 'policy callback' : 'return';
   galaxyPayment.noteUnreadBody(via, req, err);
   if (via === 'return') {
     let page = null;
@@ -165,6 +203,15 @@ export function paymentBodyError(err, req, res, next) {
     return page ? res.redirect(303, page) : sendNeutralReturnPage(res);
   }
   const tooLarge = err?.type === 'entity.too.large' || err?.status === 413;
+  if (via === 'policy callback') {
+    return res.status(tooLarge ? 413 : 400).json({
+      statusCode: String(tooLarge ? 413 : 400),
+      statusDescription: tooLarge
+        ? 'The policy callback body is larger than this service accepts; it was not stored or processed.'
+        : 'The policy callback body could not be read; it was not stored or processed. Please send it again.',
+      errorCode: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'BODY_NOT_READ',
+    });
+  }
   return res.status(tooLarge ? 413 : 400).json({
     ok: false,
     error: {

@@ -226,11 +226,12 @@ const fg = {
 };
 
 // ── Galaxy Health ───────────────────────────────────────────────────────────
-// The audit rows are masked, so galaxyPayment observes these two itself. GHI
-// send no policy number to this service yet: a paid order is held until some
-// call brings the number (add that call here as an 'issued' event).
+// The audit rows are masked, so galaxyPayment observes these itself: the order
+// (buyer), GHI's payment result (paid), and GHI's policy callback (issued, the
+// policy number; GHI's "Proposal Consumer Callback" spec), all by our order id.
 export const GALAXY_ORDER = 'GALAXY_PAYMENT_ORDER';
 export const GALAXY_RESULT = 'GALAXY_PAYMENT_RESULT';
+export const GALAXY_POLICY = 'GALAXY_POLICY_ISSUED';
 
 const galaxy = {
   key: 'galaxy',
@@ -250,6 +251,11 @@ const galaxy = {
     }),
     [GALAXY_RESULT]: ({ responsePayload: a }) => (
       a?.status === GALAXY_PAYMENT_STATUS.CHARGED ? { type: 'paid', ref: text(a.orderId) } : null
+    ),
+    [GALAXY_POLICY]: ({ responsePayload: a }) => (
+      text(a?.orderId) && text(a?.policyNumber)
+        ? { type: 'issued', ref: text(a.orderId), policyNumber: text(a.policyNumber) }
+        : null
     ),
   },
 };

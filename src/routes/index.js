@@ -383,12 +383,16 @@ export function createCholaRouter() {
 export function createGalaxyRouter() {
   const router = express.Router();
 
-  // GHI's payment callback and redirect are read RAW, whatever their type,
-  // BEFORE the parsers below — which skip a request whose body was already
-  // read. A malformed or unexpected body therefore reaches the handler byte for
-  // byte and is captured before anything is decided about it, instead of being
-  // turned into a 500 by express.json() and lost.
-  const paymentPaths = [`${GALAXY_PATH_PREFIX}/payment/callback`, `${GALAXY_PATH_PREFIX}/payment/return`];
+  // GHI's payment callback and redirect, and its policy callback, are read RAW,
+  // whatever their type, BEFORE the parsers below — which skip a request whose
+  // body was already read. A malformed or unexpected body therefore reaches the
+  // handler byte for byte and is captured before anything is decided about it,
+  // instead of being turned into a 500 by express.json() and lost.
+  const paymentPaths = [
+    `${GALAXY_PATH_PREFIX}/payment/callback`,
+    `${GALAXY_PATH_PREFIX}/payment/return`,
+    `${GALAXY_PATH_PREFIX}/policy/callback`,
+  ];
   router.use(paymentPaths, express.raw({ type: () => true, limit: config.galaxy.jsonBodyLimit }));
 
   router.use(

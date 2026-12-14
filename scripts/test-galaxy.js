@@ -1474,6 +1474,199 @@ await test('scripts/galaxy-reapply-callbacks.js: dry run by default, writes noth
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
+heading('Q. GHI\'s policy callback (Proposal Consumer Callback, spec received 14 Dec 2026)');
+
+// GHI's spec: POST { referenceNo, policyNo, orderId?, refId? } with a Bearer token
+// from our token API, which GHI call with { email, pwd }, each B64(ROT47(B64())).
+const encGhi = (v) => Buffer.from(GxCrypto.rot47(Buffer.from(v, 'utf8').toString('base64')), 'utf8').toString('base64');
+let policyToken = null;
+const postPolicy = (body, { headers, contentType = 'application/json' } = {}) => fetch(`${APP}/galaxy-health/policy/callback`, {
+  method: 'POST',
+  headers: { 'Content-Type': contentType, ...(headers || { Authorization: `Bearer ${policyToken}` }) },
+  body: typeof body === 'string' ? body : JSON.stringify(body),
+});
+const replyOf = async (res) => [res.status, await res.json()];
+/** A paid order, as on UAT: createOrder, then GHI's Collection SUCCESS callback. */
+const chargedOrder = async (extra = {}) => {
+  collectionSeq += 1;
+  const ref = extra.referenceNo || `Q-POLICY-${collectionSeq}`;
+  const id = await newOrder({ txnAmount: '336900', ...extra, referenceNo: ref });
+  eq((await postCallback(ghiCallback(id, ref))).status, 200, 'payment callback');
+  eq((await statusOf(id)).status, 'CHARGED', 'paid');
+  return { id, ref };
+};
+let policySeq = 0;
+const nextPolicyNo = () => { policySeq += 1; return `P1125000000${String(2480 + policySeq)}`; };
+
+await test('policy token: GHI\'s sample request ({ email, pwd }, encoded) → the spec\'s response, keys in its order', async () => {
+  const r = await call('POST', '/galaxy-health/policy/token', { email: encGhi(SECRETS.payClientId2), pwd: encGhi(SECRETS.payClientSecret2) });
+  eq(r.status, 200, r.text.slice(0, 200));
+  eq(Object.keys(r.json), ['statusCode', 'statusDescription', 'access_token', 'expires_in', 'token_type'], 'keys');
+  eq([r.json.statusCode, r.json.statusDescription, r.json.expires_in, r.json.token_type], ['200', 'OK', 3600, 'Bearer'], 'values');
+  policyToken = r.json.access_token;
+  const bad = await call('POST', '/galaxy-health/policy/token', { email: encGhi(SECRETS.payClientId2), pwd: encGhi('not-the-password') });
+  eq([bad.status, bad.json.statusCode, bad.json.errorCode], [401, '401', 'UNAUTHORIZED'], 'wrong pwd → 401 in GHI\'s shape');
+  eq((await call('POST', '/galaxy-health/payment/token', { clientId: SECRETS.payClientId, clientSecret: SECRETS.payClientSecret })).json.statusCode, undefined, 'the payment token API\'s reply is unchanged');
+});
+
+await test('GHI\'s sample body { referenceNo, policyNo } on a paid order → 200 { statusCode "200", "OK" }; the status shows the policy', async () => {
+  const { id, ref } = await chargedOrder();
+  const no = nextPolicyNo();
+  eq(await replyOf(await postPolicy({ referenceNo: ref, policyNo: no })), [200, { statusCode: '200', statusDescription: 'OK' }], 'reply');
+  const s = await statusOf(id);
+  eq([s.status, s.policy.policyNumber, s.policy.startDate, s.policy.endDate], ['CHARGED', no, null, null], 'status');
+  assert(s.policy.receivedAt && s.policy.receivedAt === s.lastEventAt, 'policy.receivedAt is the callback\'s time');
+  eq([s.payment.via, s.lastCallbackAt], ['callback', s.payment.receivedAt], 'the payment and lastCallbackAt are untouched');
+  const ev = orderRec(id).events.at(-1);
+  eq([ev.via, ev.trusted, ev.policyNo, ev.applied, ev.note], ['policy-callback', true, no, true, undefined], 'event');
+  const cap = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'captures', ev.captureFile), 'utf8'));
+  eq([cap.via, cap.path, JSON.parse(cap.rawBody)], ['policy', '/galaxy-health/policy/callback', { referenceNo: ref, policyNo: no }], 'captured as received');
+  assert(!JSON.stringify(cap).includes(policyToken), 'the token itself is not captured');
+});
+
+await test('with orderId and refId (the spec\'s optional fields) matching the order → recorded; a payment token works too', async () => {
+  const { id, ref } = await chargedOrder();
+  const paymentToken = (await call('POST', '/galaxy-health/payment/token', { clientId: SECRETS.payClientId, clientSecret: SECRETS.payClientSecret })).json.access_token;
+  const no = nextPolicyNo();
+  const res = await postPolicy({ referenceNo: ref, policyNo: no, orderId: id, refId: 'REF-1' }, { headers: { Authorization: `Bearer ${paymentToken}` } });
+  eq(await replyOf(res), [200, { statusCode: '200', statusDescription: 'OK' }], 'reply');
+  eq((await statusOf(id)).policy.policyNumber, no, 'recorded');
+  // A policy token authenticates GHI's payment callback just as well (one token API).
+  eq((await postCallback(ghiCallback('NO-SUCH-ORDER', 'Q-NONE'), { Authorization: `Bearer ${policyToken}` })).status, 200, 'payment callback with a policy token');
+});
+
+await test('field names in another case or spelling are read (ReferenceNo/PolicyNumber, refNo/policyNo)', async () => {
+  const a = await chargedOrder();
+  eq((await postPolicy({ ReferenceNo: a.ref, PolicyNumber: nextPolicyNo() })).status, 200, 'ReferenceNo/PolicyNumber');
+  assert((await statusOf(a.id)).policy, 'recorded');
+  const b = await chargedOrder();
+  eq((await postPolicy({ refNo: b.ref, policyNo: nextPolicyNo() })).status, 200, 'refNo');
+  assert((await statusOf(b.id)).policy, 'recorded');
+});
+
+await test('no or an invalid Bearer token → 401 in GHI\'s shape; captured; the order untouched', async () => {
+  const { id, ref } = await chargedOrder();
+  const before = captures().length;
+  for (const headers of [{}, { Authorization: 'Bearer not-a-token' }, { Authorization: `Basic ${Buffer.from(`${SECRETS.payClientId}:${SECRETS.payClientSecret}`).toString('base64')}` }]) {
+    const [status, body] = await replyOf(await postPolicy({ referenceNo: ref, policyNo: nextPolicyNo() }, { headers }));
+    eq([status, body.statusCode, body.errorCode, Boolean(body.reference)], [401, '401', 'UNAUTHORIZED', true], JSON.stringify(headers));
+  }
+  eq(captures().length - before, 3, 'each refused request captured');
+  eq((await statusOf(id)).policy, null, 'no policy');
+});
+
+await test('referenceNo or policyNo missing or malformed, empty or malformed JSON → 400; another Content-Type → 415', async () => {
+  const { id, ref } = await chargedOrder();
+  const cases = [
+    [{ policyNo: nextPolicyNo() }, 'ReferenceNo missing.'],
+    [{ referenceNo: ref }, 'PolicyNo missing.'],
+    [{}, 'ReferenceNo and policyNo missing.'],
+    [{ referenceNo: ref, policyNo: 'P 1<script>' }, 'PolicyNo is not a policy number.'],
+    [{ referenceNo: ref, policyNo: 'P'.repeat(51) }, 'PolicyNo is not a policy number.'],
+    [{ referenceNo: ref, policyNo: { no: 1 } }, 'PolicyNo missing.'],
+  ];
+  for (const [body, description] of cases) {
+    const [status, reply] = await replyOf(await postPolicy(body));
+    eq([status, reply.statusCode, reply.errorCode, reply.statusDescription], [400, '400', 'INVALID_FIELDS', description], JSON.stringify(body));
+  }
+  eq((await replyOf(await postPolicy('')))[1].errorCode, 'EMPTY_PAYLOAD', 'empty');
+  eq((await replyOf(await postPolicy('{"referenceNo":')))[1].errorCode, 'MALFORMED_JSON', 'malformed');
+  const [status, reply] = await replyOf(await postPolicy('<x/>', { contentType: 'application/xml' }));
+  eq([status, reply.errorCode], [415, 'UNSUPPORTED_CONTENT_TYPE'], 'xml');
+  eq((await statusOf(id)).policy, null, 'no policy');
+});
+
+await test('a referenceNo or orderId this server never created → 404 in GHI\'s shape, stored', async () => {
+  const before = captures().length;
+  const [s1, r1] = await replyOf(await postPolicy({ referenceNo: 'Q11259999999999', policyNo: nextPolicyNo() }));
+  eq([s1, r1.statusCode, r1.errorCode, r1.statusDescription], [404, '404', 'NOT_FOUND', 'No order for this referenceNo on this server. The callback is stored.'], 'referenceNo');
+  const { ref } = await chargedOrder();
+  const [s2, r2] = await replyOf(await postPolicy({ referenceNo: ref, policyNo: nextPolicyNo(), orderId: '2522269999999999NONE' }));
+  eq([s2, r2.errorCode], [404, 'NOT_FOUND'], 'an unknown orderId does not fall back to the proposal');
+  eq(captures().length - before >= 2, true, 'stored');
+});
+
+await test('orderId of another proposal, or a refId that is not the order\'s → 409, recorded as an event only', async () => {
+  const a = await chargedOrder();
+  const b = await chargedOrder();
+  const [s1, r1] = await replyOf(await postPolicy({ referenceNo: a.ref, policyNo: nextPolicyNo(), orderId: b.id }));
+  eq([s1, r1.errorCode, r1.statusDescription], [409, 'CONFLICT', 'OrderId is for another referenceNo. The callback is stored.'], 'orderId of b');
+  const ev = orderRec(b.id).events.at(-1);
+  eq([ev.via, ev.applied, ev.note], ['policy-callback', false, 'orderId is for another referenceNo'], 'event on b');
+  const [s2, r2] = await replyOf(await postPolicy({ referenceNo: a.ref, policyNo: nextPolicyNo(), refId: 'REF-OTHER' }));
+  eq([s2, r2.errorCode], [409, 'CONFLICT'], 'refId');
+  eq([(await statusOf(a.id)).policy, (await statusOf(b.id)).policy], [null, null], 'neither has a policy');
+});
+
+await test('sent again → 200, a duplicate: nothing changes; another number afterwards → 409, the first kept', async () => {
+  const { id, ref } = await chargedOrder();
+  const no = nextPolicyNo();
+  await postPolicy({ referenceNo: ref, policyNo: no });
+  const first = (await statusOf(id)).policy;
+  eq(await replyOf(await postPolicy({ referenceNo: ref, policyNo: no })), [200, { statusCode: '200', statusDescription: 'OK' }], 'again');
+  eq((await statusOf(id)).policy, first, 'unchanged');
+  eq([orderRec(id).events.at(-1).applied, orderRec(id).events.at(-1).note], [false, 'duplicate'], 'duplicate event');
+  const from = logged.length;
+  const [status, reply] = await replyOf(await postPolicy({ referenceNo: ref, policyNo: nextPolicyNo() }));
+  eq([status, reply.errorCode], [409, 'CONFLICT'], 'another number');
+  eq((await statusOf(id)).policy, first, 'first kept');
+  assert(logged.slice(from).some((l) => l.includes('policy callback refused: CONFLICT') && l.includes('another policy number is already recorded')), 'logged');
+});
+
+await test('two orders for one proposal, no orderId → the paid one gets the policy, even when the unpaid one is newer', async () => {
+  const { id: paid, ref } = await chargedOrder();
+  const unpaid = await newOrder({ txnAmount: '336900', referenceNo: ref });
+  assert(orderRec(unpaid).createdAt >= orderRec(paid).createdAt, 'the unpaid order is the newer');
+  const no = nextPolicyNo();
+  eq((await postPolicy({ referenceNo: ref, policyNo: no })).status, 200, 'accepted');
+  eq([(await statusOf(paid)).policy?.policyNumber, (await statusOf(unpaid)).policy], [no, null], 'on the paid order');
+});
+
+await test('an order not marked paid still gets GHI\'s policy, with a warning to check the payment', async () => {
+  const id = await newOrder({ txnAmount: '336900', referenceNo: 'Q-POLICY-UNPAID' });
+  const from = logged.length;
+  const no = nextPolicyNo();
+  eq((await postPolicy({ referenceNo: 'Q-POLICY-UNPAID', policyNo: no })).status, 200, 'accepted');
+  const s = await statusOf(id);
+  eq([s.status, s.policy.policyNumber], ['CREATED', no], 'recorded, payment status untouched');
+  eq(orderRec(id).events.at(-1).note, 'order is CREATED, not CHARGED', 'note');
+  assert(logged.slice(from).some((l) => l.includes('policy recorded on an order not marked paid')), 'warned');
+});
+
+await test('a policy body larger than GX_JSON_BODY_LIMIT → 413 in GHI\'s shape, never 200', async () => {
+  const big = JSON.stringify({ referenceNo: 'Q1', policyNo: 'P1', pad: 'x'.repeat(6 * 1024 * 1024) });
+  const [status, reply] = await replyOf(await postPolicy(big));
+  eq([status, reply.statusCode, reply.errorCode], [413, '413', 'PAYLOAD_TOO_LARGE'], `limit ${config.galaxy.jsonBodyLimit}`);
+});
+
+await test('My Policies: the policy number is sent as "issued" under the order id, with the buyer from createOrder', async () => {
+  const MP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'galaxy-mypolicies-'));
+  const saved = { ...config.myPolicies };
+  const intake = [];
+  onGhi('/my-policies-intake', (entry) => { intake.push({ headers: entry.headers, body: JSON.parse(entry.raw) }); return { status: 200, body: { ok: true, data: { action: 'created' } } }; });
+  Object.assign(config.myPolicies, { url: `${MOCK}/my-policies-intake`, secret: 'test-intake-secret', storeDir: MP_DIR });
+  try {
+    const { id, ref } = await chargedOrder();
+    eq(intake.length, 0, 'nothing sent while only paid');
+    const no = nextPolicyNo();
+    eq((await postPolicy({ referenceNo: ref, policyNo: no, orderId: id })).status, 200, 'policy callback');
+    for (let i = 0; i < 50 && !intake.length; i += 1) await new Promise((r) => { setTimeout(r, 20); }); // eslint-disable-line no-await-in-loop
+    eq(intake.length, 1, 'one send');
+    const { body, headers } = intake[0];
+    eq([body.insurer, body.reference, body.stage, body.policyNumber, body.premium, body.plan], ['galaxy', id, 'issued', no, 3369, 'Galaxy Marvel'], 'body');
+    assert(String(body.mobile).endsWith(PERSON.mobile), 'the buyer from createOrder');
+    eq(headers['x-health-policy-secret'], 'test-intake-secret', 'secret header');
+    await postPolicy({ referenceNo: ref, policyNo: no, orderId: id });
+    await new Promise((r) => { setTimeout(r, 100); });
+    eq(intake.length, 1, 'a duplicate is not sent again');
+  } finally {
+    Object.assign(config.myPolicies, saved);
+    handlers.delete('/my-policies-intake');
+    fs.rmSync(MP_DIR, { recursive: true, force: true });
+  }
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
 heading('L. Logging never leaks a credential or personal data');
 
 await test('no appKey, ops key, private key, PAN, mobile or e-mail was logged', () => {

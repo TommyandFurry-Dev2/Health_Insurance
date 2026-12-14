@@ -71,8 +71,8 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
 - **The redirect never refuses.** Any body sends the buyer on (303). With no `/galaxy-return` page known, the buyer gets a neutral page that claims no payment outcome. That happens when the order wasn't matched and `GX_PAYMENT_FRONTEND_RETURN_URL` is unset, or isn't an allowed origin's `/galaxy-return` page.
 - `GET /galaxy-health/payment/status/:orderId` is what `/galaxy-return` reads, by GHI's order id (the page's `?ref=`). No personal data, no login.
   - 400 `INVALID_ORDER_ID`: not letters, digits, `-` or `_` (1–80 characters). 404 `NOT_FOUND`: no such order on this server.
-  - 200 `data`: `orderId`, `proposalNumber`, `status` (CREATED until a verified result, then GHI's own), `amount` (the order's own amount in rupees, from createOrder's paise), `payment` (the result that set the status, as GHI sent it, or null), `policy` (always null today, see below), `createdAt`, `expireDateTime`, `lastEventAt` (last callback or redirect), `lastCallbackAt`.
-  - `policy` is `{policyNumber, startDate, endDate, issuedAt}` only once an issued policy is recorded on the order. **Nothing records one yet**: GHI have given no way to learn the policy number after CHARGED (open item 6). It is never derived from the payment. Until then a CHARGED order is "paid, policy issuance pending", and My Policies holds it as paid without sending it (it lists only policies with a number).
+  - 200 `data`: `orderId`, `proposalNumber`, `status` (CREATED until a verified result, then GHI's own), `amount` (the order's own amount in rupees, from createOrder's paise), `payment` (the result that set the status, as GHI sent it, or null), `policy` (see below), `createdAt`, `expireDateTime`, `lastEventAt` (last callback, payment or policy, or redirect), `lastCallbackAt` (last payment callback).
+  - `policy` is null until GHI's policy callback records one on the order ([Policy number](#policy-number-ghis-policy-callback)), then `{policyNumber, startDate, endDate, receivedAt}`. GHI's callback carries no dates, so `startDate` / `endDate` are null. It is never derived from the payment. Until it comes, a CHARGED order is "paid, policy issuance pending", and My Policies holds it as paid without sending it (it lists only policies with a number). The SPA's `/galaxy-return` page shows the policy as issued once `status` is CHARGED and `policy.policyNumber` is set.
 ### GHI's callback, as sent (UAT, 7–9 Dec 2026)
 
 Not in GHI's spec. Every UAT payment of 7–9 Dec 2026 produced the same request, about 20 s after GHI's redirect:
@@ -111,6 +111,37 @@ node scripts/galaxy-reapply-callbacks.js --order <orderId> --apply
 ```
 
 Other options: `--store <dir>` uses another payment store (default `GX_PAYMENT_STORE_DIR`, else `data/galaxy-payments`), and `--json` prints the report as JSON. Exit 0 = ran; 2 = bad arguments.
+
+## Policy number (GHI's policy callback)
+
+GHI's "Proposal Consumer Callback" spec (DRAFT, received 14 Dec 2026): once a paid proposal is converted to a policy, GHI call us with the policy number. On UAT GHI convert proposals by hand (GHI mail, 12 Dec 2026), so the callback comes whenever they do.
+
+| What GHI configure | URL | Notes |
+|---|---|---|
+| Policy callback | `POST https://healthinsurance.tommyandfurry.com/health/galaxy-health/policy/callback` | `Authorization: Bearer <token>`, JSON `{referenceNo, policyNo, orderId?, refId?}` → 200 `{"statusCode":"200","statusDescription":"OK"}`. |
+| Its token API | `POST https://healthinsurance.tommyandfurry.com/health/galaxy-health/policy/token` | The payment token API (same credentials, same tokens) answering in the spec's shape: `{"statusCode":"200","statusDescription":"OK","access_token":"…","expires_in":3600,"token_type":"Bearer"}`. GHI send `{email, pwd}`, each B64(ROT47(B64(value))). |
+
+- **One token API.** A token from `/policy/token` or `/payment/token` is accepted by both callbacks. `/payment/token`'s reply is unchanged, because GHI's payment callback already reads it.
+- **The fields.** `referenceNo` is the reference passed to createOrder: our proposal number (`Q…`). `policyNo` is GHI's policy number. Both are required: letters, digits, `/ . _ -`, at most 50 characters. `orderId` and `refId` are optional. Names are read in any case, and `refNo` / `proposalNo` / `policyNumber` are read too (GHI's payment callback used `refNo` where its spec said otherwise).
+- **Which order.**
+  - With `orderId`: that order, which must be for `referenceNo`.
+  - Without it: the proposal's CHARGED order (the newest), else its newest order.
+  - `refId`, when both sides have one, must be the order's.
+- **What it does.** Captures the request first, like the payment callback (`…-policy-….json` in `captures/`). Then it records `policy` on the order and an event (`via: "policy-callback"`), and sends the policy to My Policies as issued (`GALAXY_POLICY_ISSUED`, under the order id, with the buyer from createOrder). A policy for an order not marked paid is still recorded, because GHI issued it, and is logged as a warning: check the payment with GHI.
+- **Once recorded it is kept.** The same number again is a `duplicate` (200, nothing changes, not sent again). A different number for that order is refused (409) and logged, for a person to check with GHI.
+- **The answers**, all in GHI's shape `{statusCode, statusDescription, errorCode, reference}`. `statusCode` is the HTTP status as a string; `reference` is the capture's name.
+
+  | Case | HTTP | `errorCode` | Stored? |
+  |---|---|---|---|
+  | Recorded, or the same number again | 200 | — | yes |
+  | No valid Bearer token | 401 | `UNAUTHORIZED` | yes |
+  | `referenceNo` / `policyNo` missing or malformed | 400 | `INVALID_FIELDS` | yes |
+  | Empty body / invalid JSON | 400 | `EMPTY_PAYLOAD` / `MALFORMED_JSON` | yes |
+  | Another Content-Type | 415 | `UNSUPPORTED_CONTENT_TYPE` | yes |
+  | No order for that `referenceNo` (or `orderId`) on this server | 404 | `NOT_FOUND` | yes |
+  | `orderId` of another proposal, another `refId`, or another policy number already recorded | 409 | `CONFLICT` | yes, plus an event on the order |
+  | Over `GX_JSON_BODY_LIMIT` / body cut off | 413 / 400 | `PAYLOAD_TOO_LARGE` / `BODY_NOT_READ` | no |
+  | Capture could not be written | 500 | `NOT_STORED` | no |
 
 ## The daily key (read before running anything)
 
@@ -173,5 +204,8 @@ It is information only: nothing is refused on it.
    - whether GHI can resend the callback for an order whose first one was refused with 401 before our token API accepted their credentials (7 Dec 2026; order id shared with GHI directly).
 
    The redirect is solved: since 7 Dec it decrypts to our order id. It's never trusted for a status.
-6. How we get the policy number after `CHARGED`: a policy/proposal callback specification, a policy or proposal status API, or confirmation that `searchDocument` / `downloadDocument` return the issued policy schedule (and with which search fields). Nothing in GHI's spec pack covers it, so nothing here issues, fetches or records a policy.
+6. The **policy callback** (spec received 14 Dec 2026, handled above). Still open:
+   - the token response: the spec's list says `token` / `tokenExpiry` (minutes), its sample `access_token` / `expires_in`. We answer as the sample;
+   - whether GHI retry a policy callback that doesn't get a 200 (404 / 409), and how often;
+   - whether a policy's start and end dates, or the policy PDF (`searchDocument` / `downloadDocument`), can be had once it is issued.
 7. Whether `amount` is always in paise. On the Collection callback it was paise on every UAT payment (336900 for ₹3,369) and is now checked against the order. On the spec-format result (the redirect) the unit is unknown, so it's shown as received and not compared.
