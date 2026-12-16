@@ -31,7 +31,7 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
 | What GHI configure | URL | Notes |
 |---|---|---|
 | Redirect (buyer's browser) | `https://healthinsurance.tommyandfurry.com/health/galaxy-health/payment/return` | GET or POST. 303 to the order's `/galaxy-return` page with `?ref=<orderId>` (or `GX_PAYMENT_FRONTEND_RETURN_URL`). |
-| Callback (server to server) | `https://healthinsurance.tommyandfurry.com/health/galaxy-health/payment/callback` | `Authorization: Bearer <token>`; answers 200 `{"status":"SUCCESS"}`, 401 without a valid token. |
+| Callback (server to server) | `https://healthinsurance.tommyandfurry.com/health/galaxy-health/payment/callback` | `Authorization: Bearer <token>`; answers 200 `{"responseCode":"200","responseMessage":"Success"}`, 401 without a valid token. |
 | Token API | `POST https://healthinsurance.tommyandfurry.com/health/galaxy-health/payment/token` | `{clientId, clientSecret}` or `{email, password}` (or Basic, or a form) → `{access_token, token_type:"Bearer", expires_in:3600}`. Each value may be sent plain or B64(ROT47(B64(value))) encoded, GHI's GH-CLIENT-CONTEXT transform. The credentials are `GX_PAYMENT_CLIENT_ID` / `GX_PAYMENT_CLIENT_SECRET`; since 27 Nov 2026 they are the UAT pair GHI gave us. |
 
 - The SPA sends `frontendReturnUrl` (its `/galaxy-return` page) with createOrder. It's checked against the allowed origins, kept with the order in `data/galaxy-payments/orders` (git-ignored) and never sent to GHI.
@@ -58,7 +58,7 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
 
   | Case | Answer | Stored? |
   |---|---|---|
-  | Authenticated, readable body | 200 `{"status":"SUCCESS","message":"Received"}` | yes |
+  | Authenticated, readable body | 200 `{"responseCode":"200","responseMessage":"Success"}` | yes |
   | No valid Bearer token | 401 `UNAUTHORIZED` | yes |
   | No body and no query | 400 `EMPTY_PAYLOAD` | yes |
   | Declared JSON but invalid | 400 `MALFORMED_JSON` | yes |
@@ -67,7 +67,7 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
   | Body cut off | 400 `BODY_NOT_READ` | no |
   | Capture could not be written | 500 `NOT_STORED` | no |
 
-  Errors are `{ok:false, error:{code, message, details:{stored, reference}}}`. A 200 means stored and readable, not that the status was applied: that needs GHI's format, and an unmatched result is logged as a warning.
+  The 200 body is exactly GHI's, nothing added: GHI asked for it on 16 Dec 2026 (Ragul D, "as per the specification document"; GHI's API kit has no Collection callback spec, and until then we answered `{"status":"SUCCESS","message":"Received"}`). Refusals use the same keys: `{responseCode, responseMessage, errorCode, reference}`, `responseCode` being the HTTP status as a string and `reference` the capture's name when the callback was stored. A 200 means stored and readable, not that the status was applied: an unmatched result is logged as a warning.
 - **The redirect never refuses.** Any body sends the buyer on (303). With no `/galaxy-return` page known, the buyer gets a neutral page that claims no payment outcome. That happens when the order wasn't matched and `GX_PAYMENT_FRONTEND_RETURN_URL` is unset, or isn't an allowed origin's `/galaxy-return` page.
 - `GET /galaxy-health/payment/status/:orderId` is what `/galaxy-return` reads, by GHI's order id (the page's `?ref=`). No personal data, no login.
   - 400 `INVALID_ORDER_ID`: not letters, digits, `-` or `_` (1–80 characters). 404 `NOT_FOUND`: no such order on this server.

@@ -111,14 +111,28 @@ export function paymentToken(req, res) {
   }
 }
 
+// A refused Collection callback, in the keys of GHI's reply
+// ({ responseCode, responseMessage }), responseCode being the HTTP status as a
+// string; plus our code and, when stored, the capture's name to reconcile by.
+function respondToCollection(res, error) {
+  const status = error.galaxy ? error.status : 500;
+  if (!error.galaxy) console.error(`[galaxy] payment callback failed: ${error.message}`);
+  return res.status(status).json({
+    responseCode: String(status),
+    responseMessage: error.galaxy ? error.message : 'The request could not be processed. Please send it again.',
+    errorCode: error.galaxy ? error.code : 'INTERNAL_ERROR',
+    ...(error.details?.reference ? { reference: error.details.reference } : {}),
+  });
+}
+
 // POST /galaxy-health/payment/callback — GHI's server, with the Bearer token.
 // Captured before anything else, so a result that cannot be read or is
-// refused is still on disk.
+// refused is still on disk. 200 answers galaxyPayment.COLLECTION_CALLBACK_REPLY.
 export function paymentCallback(req, res) {
   try {
     return res.status(200).json(galaxyPayment.receiveCallback(req));
   } catch (error) {
-    return respondWithError(res, error);
+    return respondToCollection(res, error);
   }
 }
 
@@ -213,15 +227,11 @@ export function paymentBodyError(err, req, res, next) {
     });
   }
   return res.status(tooLarge ? 413 : 400).json({
-    ok: false,
-    error: {
-      code: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'BODY_NOT_READ',
-      message: tooLarge
-        ? 'The callback body is larger than this service accepts; it was not stored or processed.'
-        : 'The callback body could not be read; it was not stored or processed. Please send it again.',
-      provider: null,
-      details: { stored: false },
-    },
+    responseCode: String(tooLarge ? 413 : 400),
+    responseMessage: tooLarge
+      ? 'The callback body is larger than this service accepts; it was not stored or processed.'
+      : 'The callback body could not be read; it was not stored or processed. Please send it again.',
+    errorCode: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'BODY_NOT_READ',
   });
 }
 

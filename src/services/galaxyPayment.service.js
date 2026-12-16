@@ -707,6 +707,13 @@ function apply(opened, { via, trusted, captureFile }) {
   return saveOrder(updated);
 }
 
+/**
+ * The Collection callback's reply, as GHI expect it (Ragul D, GHI, 16 Dec 2026,
+ * "as per the specification"; GHI's API kit has no Collection callback spec).
+ * Refusals use the same two keys: see the controller's respondToCollection.
+ */
+export const COLLECTION_CALLBACK_REPLY = Object.freeze({ responseCode: '200', responseMessage: 'Success' });
+
 // A refused callback, after it was captured: the sender is told, never a 200.
 const refused = (status, code, message, captureFile) => galaxyError(message, {
   status, code, provider: null, details: { stored: Boolean(captureFile), reference: captureFile },
@@ -718,11 +725,11 @@ const refused = (status, code, message, captureFile) => galaxyError(message, {
  *   2. Bearer token                      — missing/invalid → 401
  *   3. the body                          — empty → 400, malformed JSON → 400,
  *                                          a type this service does not read → 415
- *   4. open and apply it                 → 200 { status: 'SUCCESS', message: 'Received' }
+ *   4. open and apply it                 → 200 COLLECTION_CALLBACK_REPLY
  *
  * 200 means: authenticated, stored, and the body was readable. Whether its
- * status could be applied to an order depends on GHI's format, which GHI have
- * not confirmed; an unmatched result is logged and kept for reconciliation.
+ * status could be applied to an order is on the order's event and in the log;
+ * an unmatched result is logged and kept for reconciliation.
  */
 export function receiveCallback(req) {
   const info = readBody(req);
@@ -765,10 +772,9 @@ export function receiveCallback(req) {
     ...(opened.fields ? {} : { fieldNames: Object.keys(info.body || {}).slice(0, 20) }),
     captureFile,
   });
-  // Unchanged on purpose: GHI's client (Java) may map this reply strictly, so an
-  // added field could make it treat the callback as failed. Whether the result
-  // was applied is on the order's event and in the log line above.
-  return { status: 'SUCCESS', message: 'Received' };
+  // Exactly GHI's reply, nothing added: their client may map it strictly.
+  // Whether the result was applied is on the order's event and in the log line above.
+  return { ...COLLECTION_CALLBACK_REPLY };
 }
 
 /**

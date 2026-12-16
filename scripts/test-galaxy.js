@@ -870,7 +870,7 @@ await test('a frontendReturnUrl on another origin is dropped; the payment still 
 await test('callback without a token → 401, but captured', async () => {
   const before = captures().length;
   const r = await call('POST', '/galaxy-health/payment/callback', envelopeOf(resultFor(orderA, 'CHARGED')));
-  eq([r.status, r.json.error.code], [401, 'UNAUTHORIZED'], 'status/code');
+  eq([r.status, r.json.responseCode, r.json.errorCode, Boolean(r.json.reference)], [401, '401', 'UNAUTHORIZED', true], 'status/code/stored');
   eq(captures().length, before + 1, 'captured');
   eq((await statusOf(orderA)).status, 'CREATED', 'not applied');
 });
@@ -885,9 +885,9 @@ await test('callback with a forged or expired token → 401', async () => {
   eq((await call('POST', '/galaxy-health/payment/callback', {}, { Authorization: `Bearer ${expired}.${sig}` })).status, 401, 'expired');
 });
 
-await test('callback with the token and GHI\'s encrypted envelope → 200 SUCCESS, order CHARGED', async () => {
+await test('callback with the token and GHI\'s encrypted envelope → 200 GHI\'s reply, order CHARGED', async () => {
   const r = await call('POST', '/galaxy-health/payment/callback', envelopeOf(resultFor(orderA, 'CHARGED')), { Authorization: `Bearer ${token}` });
-  eq([r.status, r.json.status], [200, 'SUCCESS'], `status ${r.text}`);
+  eq([r.status, r.json], [200, { responseCode: '200', responseMessage: 'Success' }], `status ${r.text}`);
   const s = await statusOf(orderA);
   eq([s.status, s.payment.paymentId, s.payment.bankRefNo, s.payment.scheme], ['CHARGED', 'PAY-1', 'RRN-1', 'gx-envelope'], 'applied');
 });
@@ -1006,7 +1006,7 @@ await test('callback with malformed JSON → 400 MALFORMED_JSON, captured byte f
   // (call() sends no body when given undefined; send the malformed body directly)
   const res = await fetch(`${APP}/galaxy-health/payment/callback`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{"order_id": "X", bad' });
   const j = await res.json();
-  eq([res.status, j.error.code, j.error.details.stored], [400, 'MALFORMED_JSON', true], 'status/code/stored');
+  eq([res.status, j.responseCode, j.errorCode, Boolean(j.reference)], [400, '400', 'MALFORMED_JSON', true], 'status/code/stored');
   const cap = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'captures', captures().pop()), 'utf8'));
   eq([cap.rawBody, cap.bodyProblem], ['{"order_id": "X", bad', 'malformed-json'], 'captured as received');
   eq(r.status, 400, 'an empty JSON body is refused too (EMPTY_PAYLOAD)');
@@ -1015,7 +1015,7 @@ await test('callback with malformed JSON → 400 MALFORMED_JSON, captured byte f
 await test('callback with an unsupported Content-Type (XML) → 415, captured, never 200', async () => {
   const res = await fetch(`${APP}/galaxy-health/payment/callback`, { method: 'POST', headers: { 'Content-Type': 'application/xml', Authorization: `Bearer ${token}` }, body: '<order_id>X</order_id>' });
   const j = await res.json();
-  eq([res.status, j.error.code, j.error.details.stored], [415, 'UNSUPPORTED_CONTENT_TYPE', true], 'status/code/stored');
+  eq([res.status, j.responseCode, j.errorCode, Boolean(j.reference)], [415, '415', 'UNSUPPORTED_CONTENT_TYPE', true], 'status/code/stored');
   const cap = JSON.parse(fs.readFileSync(path.join(PAY_DIR, 'captures', captures().pop()), 'utf8'));
   eq(cap.rawBody, '<order_id>X</order_id>', 'captured as received');
 });
@@ -1033,7 +1033,7 @@ await test('callback with NO Content-Type header → 415, body still captured', 
 
 await test('callback with neither body nor query → 400 EMPTY_PAYLOAD', async () => {
   const res = await fetch(`${APP}/galaxy-health/payment/callback`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-  eq([res.status, (await res.json()).error.code], [400, 'EMPTY_PAYLOAD'], 'status/code');
+  eq([res.status, (await res.json()).errorCode], [400, 'EMPTY_PAYLOAD'], 'status/code');
 });
 
 await test('callback that cannot be stored → 500 NOT_STORED, never acknowledged', async () => {
@@ -1044,7 +1044,7 @@ await test('callback that cannot be stored → 500 NOT_STORED, never acknowledge
   try {
     const res = await fetch(`${APP}/galaxy-health/payment/callback`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(resultFor(orderA, 'CHARGED')) });
     const j = await res.json();
-    eq([res.status, j.error.code, j.error.details.stored], [500, 'NOT_STORED', false], 'status/code/stored');
+    eq([res.status, j.responseCode, j.errorCode, Boolean(j.reference)], [500, '500', 'NOT_STORED', false], 'status/code/stored');
   } finally {
     config.galaxy.payment.storeDir = saved;
     fs.rmSync(blocker, { force: true });
@@ -1054,7 +1054,7 @@ await test('callback that cannot be stored → 500 NOT_STORED, never acknowledge
 await test('callback larger than GX_JSON_BODY_LIMIT → 413 PAYLOAD_TOO_LARGE, never 200', async () => {
   const res = await fetch(`${APP}/galaxy-health/payment/callback`, { method: 'POST', headers: { 'Content-Type': 'text/plain', Authorization: `Bearer ${token}` }, body: 'x'.repeat(5 * 1024 * 1024 + 10) });
   const j = await res.json();
-  eq([res.status, j.error.code, j.error.details.stored], [413, 'PAYLOAD_TOO_LARGE', false], 'status/code/stored');
+  eq([res.status, j.responseCode, j.errorCode, Boolean(j.reference)], [413, '413', 'PAYLOAD_TOO_LARGE', false], 'status/code/stored');
 });
 
 await test('redirect with malformed JSON or XML still sends the buyer on, and is captured', async () => {
@@ -1232,10 +1232,10 @@ const notesFor = async (id, bodies) => {
   return notes;
 };
 
-await test('GHI\'s exact UAT callback (Collection, status SUCCESS, amount in paise) → CHARGED; the reply is unchanged', async () => {
+await test('GHI\'s exact UAT callback (Collection, status SUCCESS, amount in paise) → CHARGED; the reply is GHI\'s', async () => {
   const { id, ref } = await paidOrder();
   const res = await postCallback(ghiCallback(id, ref));
-  eq([res.status, await res.json()], [200, { status: 'SUCCESS', message: 'Received' }], 'reply');
+  eq([res.status, await res.text()], [200, '{"responseCode":"200","responseMessage":"Success"}'], 'reply, byte for byte');
   const s = await statusOf(id);
   eq([s.status, s.amount], ['CHARGED', 3369], 'status');
   const { receivedAt, ...payment } = s.payment;
@@ -1247,6 +1247,37 @@ await test('GHI\'s exact UAT callback (Collection, status SUCCESS, amount in pai
   assert(receivedAt === s.lastCallbackAt, 'receivedAt is the callback\'s time');
   const ev = orderRec(id).events.at(-1);
   eq([ev.via, ev.trusted, ev.status, ev.applied, ev.appliedAs, ev.note], ['callback', true, 'SUCCESS', true, 'CHARGED', undefined], 'event');
+});
+
+await test('every Collection callback reply is in GHI\'s shape: 200 exactly {responseCode, responseMessage}, refusals the same keys', async () => {
+  const GHI_REPLY = '{"responseCode":"200","responseMessage":"Success"}';
+  const { id, ref } = await paidOrder();
+  // Applied, the same again (duplicate), an unknown status, an order this server never created, an unreadable body.
+  for (const [label, raw] of [
+    ['applied', ghiCallback(id, ref)],
+    ['duplicate', ghiCallback(id, ref)],
+    ['unknown status', ghiCallback(id, ref, (b) => b.replace('"status":"SUCCESS"', '"status":"SOMETHING_NEW"'))],
+    ['unknown order', ghiCallback('2522260000000000NONE1', 'Q-NOWHERE')],
+    ['no order id or status', '{"hello":"world"}'],
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    const res = await postCallback(raw);
+    // eslint-disable-next-line no-await-in-loop
+    eq([res.status, res.headers.get('content-type')?.split(';')[0], await res.text()], [200, 'application/json', GHI_REPLY], label);
+  }
+  eq((await statusOf(id)).status, 'CHARGED', 'applied once');
+  // Refusals: no token, an XML body, an unreadable JSON body (from the body parser).
+  const refusals = [
+    [await postCallback(ghiCallback(id, ref), {}), 401, 'UNAUTHORIZED'],
+    [await fetch(`${APP}/galaxy-health/payment/callback`, { method: 'POST', headers: { 'Content-Type': 'application/xml', Authorization: `Bearer ${token}` }, body: '<x/>' }), 415, 'UNSUPPORTED_CONTENT_TYPE'],
+    [await postCallback('{"orderId": "X", bad'), 400, 'MALFORMED_JSON'],
+  ];
+  for (const [res, status, code] of refusals) {
+    // eslint-disable-next-line no-await-in-loop
+    const j = await res.json();
+    eq([res.status, j.responseCode, j.errorCode, typeof j.responseMessage], [status, String(status), code, 'string'], code);
+    assert(!('ok' in j) && !('error' in j), `${code}: the old { ok, error } envelope is still sent`);
+  }
 });
 
 await test('Collection SUCCESS with another amount → recorded, not applied (336800, "3369.00" in rupees, 3369, missing)', async () => {
