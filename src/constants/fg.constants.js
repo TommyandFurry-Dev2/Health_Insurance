@@ -137,6 +137,13 @@ const GCKYC_PATH = {
   STATUS: '/GCKYC/3.0.0/Verify/GetKycStatus',
 };
 
+// The same paths for another GC-CKYC version (config.fg.gcKyc.version): UAT's
+// is 3.0.0, and production's gateway publishes /GCKYC/2.1.0/… (17 Dec 2026).
+// GCKYC_PATH above is exactly gcKycPath(op, '3.0.0').
+function gcKycPath(op, version = '3.0.0') {
+  return GCKYC_PATH[op].replace('/GCKYC/3.0.0/', `/GCKYC/${version || '3.0.0'}/`);
+}
+
 // finalStatus values that mean the KYC passed. "0" means not completed, with
 // the reason in `message`.
 const CKYC_VERIFIED_STATUSES = ['1', '3'];
@@ -594,6 +601,7 @@ export {
   unimplementedProductNames,
   CKYC_PATH,
   GCKYC_PATH,
+  gcKycPath,
   CKYC_VERIFIED_STATUSES,
   PDF_SERVICE_PATH,
   PDF_CONTRACT,

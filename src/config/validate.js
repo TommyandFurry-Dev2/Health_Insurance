@@ -45,7 +45,10 @@ import config, {
   iciciProductionPathsNotSet,
   iciciProductionIsUnconfigured,
   iciciEnvironmentRefusal,
+  fgProductionIsUnconfigured,
+  fgEnvironmentRefusal,
 } from './env.js';
+import { runInFgEnvironment } from '../helpers/fgEnvironment.helper.js';
 import { CHOLA_PAYMENT_MODES } from '../constants/chola.constants.js';
 import { GALAXY_PAYMENT_RETURN_PAGE } from '../constants/galaxy.constants.js';
 import { INDUSIND_PAYMENT_RETURN_PAGE, INDUSIND_KYC_RETURN_PAGE } from '../constants/indusind.constants.js';
@@ -241,6 +244,29 @@ export function validateConfig({ strict = process.env.STRICT_ENV === '1' } = {})
     console.log('    frontend redirect :', `${config.fg.frontendUrl || config.frontendUrl}${config.fg.frontendReturnPath}`,
       config.fg.frontendUrl ? '(FG_FRONTEND_URL)' : '(FRONTEND_URL)');
     console.log('    return page sites :', config.fg.frontendReturnOrigins.join(', ') || '(none)');
+  }
+  // The production profile on this same server (X-App-Env: prod, FG_PROD_*),
+  // read in production with the same functions. Reported only once it is
+  // switched on or given values; never fatal — a mistake here must not take
+  // every other insurer down with it — but its requests are refused while
+  // fgEnvironmentRefusal('production') says why.
+  if (config.fgProduction.enabled || !fgProductionIsUnconfigured()) {
+    runInFgEnvironment('production', () => {
+      const missing = [...missingFgVariables(), ...missingFgPaymentVariables()];
+      if (!config.fg.bancaChannel) missing.push('FG_PROD_BANCA_CHANNEL');
+      if (!config.fg.frontendUrl) missing.push('FG_PROD_FRONTEND_URL');
+      if (fgCkycFlavour() === 'none') missing.push('FG_PROD_GCKYC_* (or FG_PROD_CKYC_BASE_URL)');
+      const refusal = config.fg.enabled ? fgEnvironmentRefusal('production') : null;
+      console.log(`    PRODUCTION (X-App-Env: prod): ${config.fg.enabled ? 'ENABLED' : 'off'} (FG_PRODUCTION_ENABLED)`);
+      console.log('      BO service      :', describeUrl(`${config.fg.boBaseUrl || ''}${config.fg.paths.boService}`));
+      console.log('      document service:', describeUrl(`${config.fg.pdfBaseUrl || ''}${config.fg.paths.pdfService}`));
+      console.log('      CKYC service    :', fgCkycFlavour(), `(GC-CKYC version ${config.fg.gcKyc.version})`);
+      console.log('      payment gateway :', describeUrl(config.fg.payment.gatewayUrl));
+      console.log('      ResponseURL     :', config.fg.payment.returnUrl || '(FG_PROD_PAYMENT_RETURN_URL not set)');
+      console.log('      frontend return :', config.fg.frontendUrl ? `${config.fg.frontendUrl}${config.fg.frontendReturnPath}` : '(FG_PROD_FRONTEND_URL not set)');
+      console.log('      missing         :', missing.join(', ') || 'nothing');
+      if (refusal) console.log('      ❌ production FG calls are REFUSED:', refusal);
+    });
   }
   console.log('');
 
@@ -688,6 +714,24 @@ export function validateConfig({ strict = process.env.STRICT_ENV === '1' } = {})
     // party holding a copy, which makes this cheaper to get wrong and just as
     // expensive when it is: FG post the outcome to whatever they were handed,
     // and a callback that lands on a 404 takes WS_P_ID and PGID with it.
+    const prodReturnUrl = config.fgProduction.payment.returnUrl;
+    if (prodReturnUrl && !prodReturnUrl.endsWith('/future-generali/payment/return/production')) {
+      console.warn('  ⚠️  FG_PROD_PAYMENT_RETURN_URL does not end in /future-generali/payment/return/production:');
+      console.warn(`       ${prodReturnUrl}`);
+      console.warn('       That path is what tells a production payment\'s callback from a UAT one;');
+      console.warn('       on any other it is decrypted with the UAT key and the buyer is sent to UAT.');
+      console.warn('');
+    }
+    // The UAT profile pointed at production: every tester would create real
+    // policies, which Generali Central asked us not to. Refused at request time.
+    const fgUatRefusal = fgEnvironmentRefusal('uat');
+    if (fgUatRefusal) {
+      console.error(`  ❌ ${fgUatRefusal}`);
+      console.error('       UAT-profile Future Generali calls are refused.');
+      console.error('');
+      if (strict) fatal.push('FG_BO_BASE_URL');
+    }
+
     if (config.fg.payment.returnUrl) {
       const expectedTail = '/future-generali/payment/return';
       if (!config.fg.payment.returnUrl.endsWith(expectedTail)) {

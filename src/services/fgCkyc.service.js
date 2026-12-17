@@ -1,7 +1,8 @@
 import axios from 'axios';
 
 import config, { fgCkycFlavour, partialFgGcKycVariables } from '../config/env.js';
-import { CKYC_PATH, GCKYC_PATH } from '../constants/fg.constants.js';
+import { CKYC_PATH, gcKycPath } from '../constants/fg.constants.js';
+import { currentFgEnvironment } from '../helpers/fgEnvironment.helper.js';
 import {
   configError, upstreamError, parseError, validationError,
   requireFields, isDdMmYyyyDash, assert, buildFgExchange,
@@ -83,20 +84,32 @@ function assertCkycConfigured() {
 // endpoint requires all four. UAT returns expires_in 60000 (~16.6h), so the
 // cache does real work; it is refreshed early by the configured skew and
 // force-refreshed once by callers on a 401.
-const tokenState = { token: null, expiresAtMs: 0, inflight: null };
+//
+// One cache PER FG ENVIRONMENT (helpers/fgEnvironment.helper.js): UAT and
+// production are different gateways with different logins, and a production
+// call must never carry a UAT token, or the other way round.
+const tokenStates = { uat: { token: null, expiresAtMs: 0, inflight: null } };
+
+function stateFor(environment = currentFgEnvironment()) {
+  tokenStates[environment] ??= { token: null, expiresAtMs: 0, inflight: null };
+  return tokenStates[environment];
+}
 
 function tokenIsValid() {
+  const tokenState = stateFor();
   const skewMs = (config.fg.gcKyc.tokenSkewSeconds || 60) * 1000;
   return Boolean(tokenState.token) && Date.now() < tokenState.expiresAtMs - skewMs;
 }
 
 function invalidateToken() {
+  const tokenState = stateFor();
   tokenState.token = null;
   tokenState.expiresAtMs = 0;
 }
 
 async function fetchToken() {
   const gc = config.fg.gcKyc;
+  const tokenState = stateFor();
   const basic = Buffer.from(`${gc.clientKey}:${gc.clientSecret}`, 'utf8').toString('base64');
   const body = new URLSearchParams({
     grant_type: 'password',
@@ -145,6 +158,7 @@ function fgAuthError(message, details) {
 }
 
 async function getToken({ force = false } = {}) {
+  const tokenState = stateFor();
   if (!force && tokenIsValid()) return tokenState.token;
   // Concurrent callers share one in-flight fetch rather than each minting a
   // token. A forced refresh still joins an existing one, which is correct: that
@@ -374,7 +388,7 @@ async function createCKYC(input = {}) {
       redirect_url: input.redirectUrl || '',
       system_name: input.systemName || config.fg.gcKyc.systemName || 'KYCWEBAGG',
     };
-    const { response, exchange } = await postGcKyc('GCKYC.VerifyCKYC', GCKYC_PATH.VERIFY, body);
+    const { response, exchange } = await postGcKyc('GCKYC.VerifyCKYC', gcKycPath('VERIFY', config.fg.gcKyc.version), body);
     return { data: normalizeGcKyc(response, 'VerifyCKYC'), exchange, httpStatus: response.status };
   }
 
@@ -405,7 +419,7 @@ async function getStatus(proposalId) {
   }
 
   if (live === 'gc-ckyc-3.0.0') {
-    const { response, exchange } = await postGcKyc('GCKYC.GetKycStatus', GCKYC_PATH.STATUS, {
+    const { response, exchange } = await postGcKyc('GCKYC.GetKycStatus', gcKycPath('STATUS', config.fg.gcKyc.version), {
       proposal_id: proposalId,
       system_name: config.fg.gcKyc.systemName || 'KYCWEBAGG',
     });

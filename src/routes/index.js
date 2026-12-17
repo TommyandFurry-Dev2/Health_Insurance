@@ -23,6 +23,7 @@ import { resolveJourney } from '../middleware/journeyContext.js';
 import { logRequest } from '../middleware/requestLogger.js';
 import { errorHandler, notFound } from '../middleware/errorHandler.js';
 import { requireIciciClientEnvironment } from '../middleware/iciciClientEnvironment.js';
+import { requireFgClientEnvironment } from '../middleware/fgClientEnvironment.js';
 
 // Every NivaBupa route lives under this one prefix, and so does every piece of
 // middleware below — nothing in this router runs for a path outside it. That
@@ -244,6 +245,10 @@ export function createFgRouter() {
     // the other routers costs nothing.
     express.urlencoded({ extended: true, limit: config.fg.jsonBodyLimit, verify: captureRawBody }),
     logRequest,
+    // Which FG each request reaches — UAT, or production for X-App-Env: prod
+    // and for the production payment callback. Everything after it reads
+    // config.fg as that environment's profile.
+    requireFgClientEnvironment,
   );
 
   // The same optional journey resolution the other two routers use, reused

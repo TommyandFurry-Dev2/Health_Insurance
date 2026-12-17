@@ -1,5 +1,5 @@
 import config, {
-  missingFgVariables, missingFgPaymentVariables, fgIsUnconfigured,
+  missingFgVariables, missingFgPaymentVariables, fgIsUnconfigured, fgEnvironmentRefusal,
 } from '../config/env.js';
 import * as fgApi from '../services/fgApi.service.js';
 import * as fgCkyc from '../services/fgCkyc.service.js';
@@ -11,6 +11,7 @@ import { FG_API_NAMES, FG_RETURN_PAGE } from '../constants/fg.constants.js';
 import { gatewayUrl } from '../helpers/fgPayment.helper.js';
 import { resolveFrontendReturnUrl } from '../helpers/payment.helper.js';
 import { rememberFgReturnTarget, findFgReturnTarget } from '../services/fgReturnTarget.service.js';
+import { runInFgEnvironment } from '../helpers/fgEnvironment.helper.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Future Generali endpoints.
@@ -385,7 +386,8 @@ export const getCkycStatus = async (req, res) => {
 // ── Payment ─────────────────────────────────────────────────────────────────
 
 // Where a buyer goes back to when their payment named no return page, or one
-// that is no longer allowed: FG_FRONTEND_URL (or FRONTEND_URL) + /fg-return.
+// that is no longer allowed: FG_FRONTEND_URL (or FRONTEND_URL) + /fg-return. In
+// production, FG_PROD_FRONTEND_URL — production is not "configured" without it.
 function defaultReturnBase() {
   return `${config.fg.frontendUrl || config.frontendUrl}${config.fg.frontendReturnPath}`;
 }
@@ -772,53 +774,83 @@ export const downloadPolicyPdf = async (req, res) => {
 // The three legs are reported SEPARATELY because they fail independently: a
 // deployment can quote perfectly while having no gateway configured, and the
 // first sign of that gap would otherwise be a buyer who cannot pay.
+//
+// The production profile (X-App-Env: prod, FG_PROD_*) is reported under
+// `production`, read in production with the same checks. Its readiness does not
+// change this probe's status, which stays the UAT answer it has always been.
+// `production.configured` is true only when everything a production sale needs
+// is set — quote, banca channel, payment and CKYC — because the production site
+// lists Generali Central only once it is (src/services/health/http.ts there).
 export const testConfig = async (req, res) => {
+  const uat = configReport();
+  const production = runInFgEnvironment('production', () => {
+    const report = configReport();
+    return {
+      ...report,
+      enabled: config.fgProduction.enabled,
+      // The quote leg alone — what `configured` means in the UAT report above.
+      quoteConfigured: report.configured,
+      // Its own return page too: without FG_PROD_FRONTEND_URL a production buyer
+      // would be sent to FRONTEND_URL, which is the UAT side's.
+      configured: report.configured && report.payment.ready && report.ckyc.ready && report.bancaChannelSet
+        && report.frontendUrlSet,
+      refusal: config.fgProduction.enabled ? fgEnvironmentRefusal('production') : null,
+    };
+  });
+
+  return res.status(uat.configured ? 200 : 503).json({
+    ok: uat.configured,
+    provider: 'future-generali',
+    operation: 'configTest',
+    data: { ...uat, production },
+  });
+};
+
+// The configuration of the current FG environment (config.fg), names and hosts only.
+function configReport() {
   const missing = missingFgVariables();
   const paymentMissing = missingFgPaymentVariables();
   const ckycFlavour = fgCkyc.flavour();
 
   const ready = missing.length === 0;
 
-  return res.status(ready ? 200 : 503).json({
-    ok: ready,
-    provider: 'future-generali',
-    operation: 'configTest',
-    data: {
-      configured: ready,
-      unconfigured: fgIsUnconfigured(),
-      // Names only — never a credential, never a vendor or agent code.
-      missing,
-      quote: {
-        ready,
-        // Host and path only.
-        endpoint: ready ? fgApi.endpoint() : null,
-      },
-      payment: {
-        ready: ready && paymentMissing.length === 0,
-        missing: paymentMissing,
-        gatewayUrl: gatewayUrl() || null,
-        // What FG are told to POST the outcome to. A mismatch between this and
-        // the route this process actually serves is invisible until a real
-        // payment lands on a 404 and the references are lost.
-        responseUrl: config.fg.payment.returnUrl || null,
-      },
-      ckyc: {
-        // 'gc-ckyc-3.0.0' | 'nl-ckyc' | 'none'
-        flavour: ckycFlavour,
-        ready: ckycFlavour !== 'none',
-      },
-      policyDocument: {
-        ready,
-        endpoint: ready ? fgPdf.endpoint() : null,
-      },
-      // Set via FG_BANCA_CHANNEL. Quoting works without it; the proposal and
-      // issuance legs both fail with "BancaChannel Value INVALID" until FG issue
-      // the correct value for the configured vendor code.
-      bancaChannelSet: Boolean(config.fg.bancaChannel),
-      // Where a payment that named no return page of its own sends the buyer.
-      frontendReturn: defaultReturnBase(),
-      // Sites allowed to name their own /fg-return page on payment/session.
-      frontendReturnOrigins: config.fg.frontendReturnOrigins,
+  return {
+    configured: ready,
+    unconfigured: fgIsUnconfigured(),
+    // Names only — never a credential, never a vendor or agent code.
+    missing,
+    quote: {
+      ready,
+      // Host and path only.
+      endpoint: ready ? fgApi.endpoint() : null,
     },
-  });
-};
+    payment: {
+      ready: ready && paymentMissing.length === 0,
+      missing: paymentMissing,
+      gatewayUrl: gatewayUrl() || null,
+      // What FG are told to POST the outcome to. A mismatch between this and
+      // the route this process actually serves is invisible until a real
+      // payment lands on a 404 and the references are lost.
+      responseUrl: config.fg.payment.returnUrl || null,
+    },
+    ckyc: {
+      // 'gc-ckyc-3.0.0' | 'nl-ckyc' | 'none'
+      flavour: ckycFlavour,
+      ready: ckycFlavour !== 'none',
+    },
+    policyDocument: {
+      ready,
+      endpoint: ready ? fgPdf.endpoint() : null,
+    },
+    // Set via FG_BANCA_CHANNEL. Quoting works without it; the proposal and
+    // issuance legs both fail with "BancaChannel Value INVALID" until FG issue
+    // the correct value for the configured vendor code.
+    bancaChannelSet: Boolean(config.fg.bancaChannel),
+    // Where a payment that named no return page of its own sends the buyer.
+    frontendReturn: defaultReturnBase(),
+    // Whether that is FG's own (FG_FRONTEND_URL / FG_PROD_FRONTEND_URL) rather than FRONTEND_URL.
+    frontendUrlSet: Boolean(config.fg.frontendUrl),
+    // Sites allowed to name their own /fg-return page on payment/session.
+    frontendReturnOrigins: config.fg.frontendReturnOrigins,
+  };
+}

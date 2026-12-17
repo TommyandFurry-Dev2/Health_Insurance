@@ -447,7 +447,9 @@ function readSecrets() {
     [config.itgi.username, config.itgi.password],
     [config.chola.clientId, config.chola.clientSecret],
     [config.chola.freecharge.clientId, config.chola.freecharge.clientSecret],
-    [config.fg.gcKyc.clientKey, config.fg.gcKyc.clientSecret],
+    // Both FG environments by name: config.fg is only the current request's.
+    [config.fgUat.gcKyc.clientKey, config.fgUat.gcKyc.clientSecret],
+    [config.fgProduction.gcKyc.clientKey, config.fgProduction.gcKyc.clientSecret],
   ].filter(([user, pass]) => user && pass).map(([user, pass]) => Buffer.from(`${user}:${pass}`, 'utf8').toString('base64'));
   return [...new Set([...fromEnv, ...bundled, ...basic])]
     .filter((value) => typeof value === 'string' && value.length >= 6 && !/^(true|false|production|development)$/i.test(value))

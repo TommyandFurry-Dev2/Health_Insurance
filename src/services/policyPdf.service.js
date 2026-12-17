@@ -26,6 +26,7 @@ import axios from 'axios';
 
 import config from '../config/env.js';
 import { currentIciciEnvironment, runInIciciEnvironment } from '../helpers/iciciEnvironment.helper.js';
+import { currentFgEnvironment, runInFgEnvironment } from '../helpers/fgEnvironment.helper.js';
 import * as myPolicies from './myPolicies.service.js';
 import { createStore, idOf } from './myPoliciesStore.service.js';
 
@@ -112,13 +113,13 @@ export const FETCHERS = {
     if (!pdf) throw new PdfError('ICICI Lombard returned no certificate yet');
     return pdf;
   }),
-  // Generali Central: GetPDF by policy number (a link, which getPdf follows)
-  fg: async ({ policyNumber }) => {
+  // Generali Central: GetPDF by policy number (a link, which getPdf follows), from the FG system that issued it
+  fg: async ({ policyNumber, environment }) => runInFgEnvironment(environment === 'prod' ? 'production' : 'uat', async () => {
     const answer = await (await fgPdf()).getPdf({ policyNo: policyNumber });
     const pdf = answer?.ok ? findPdf(answer.pdfBase64) : null;
     if (!pdf) throw new PdfError(`Generali Central gave no document yet${answer?.message ? ` (${text(answer.message).slice(0, 120)})` : ''}`);
     return pdf;
-  },
+  }),
   // IndusInd General: schedule link by policy number, then the PDF
   indusind: async ({ policyNumber }) => {
     const answer = await (await indusindApi()).fetchPolicyPdf(policyNumber);
@@ -176,7 +177,7 @@ export function environmentOf(insurer) {
     case 'elevate': return currentIciciEnvironment() === 'production' ? 'prod' : 'uat';
     case 'indusind': return config.indusind?.environment === 'production' ? 'prod' : 'uat';
     case 'itgi': return hostEnvironment(config.itgi?.baseUrl);
-    case 'fg': return hostEnvironment(config.fg?.pdfBaseUrl || config.fg?.boBaseUrl);
+    case 'fg': return currentFgEnvironment() === 'production' ? 'prod' : 'uat';
     case 'chola': return hostEnvironment(config.chola?.baseUrl);
     case 'nivabupa': return hostEnvironment(config.nivabupa?.caseApi?.policyDownloadUrl);
     default: return 'uat';

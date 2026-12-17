@@ -40,6 +40,7 @@ import {
   JOURNEY_DEFAULTS,
   API_LOG_DEFAULTS as AL,
 } from './defaults.js';
+import { currentFgEnvironment } from '../helpers/fgEnvironment.helper.js';
 
 dotenv.config({ path: ['.env.local', '.env'] });
 
@@ -656,6 +657,9 @@ const config = {
       // Drives FG's post-verification redirect. Distinct from legacy "Webagg".
       systemName: requiredEnv('FG_GCKYC_SYSTEM_NAME') || null,
       tokenSkewSeconds: numberEnvOr('FG_GCKYC_TOKEN_SKEW_SECONDS', 60),
+      // The API version in GC-CKYC's paths (/GCKYC/<version>/…). UAT's is 3.0.0,
+      // the version this integration was built and certified on.
+      version: '3.0.0',
     },
 
     // Where FG's payment callback sends a buyer whose payment named no return
@@ -1187,6 +1191,132 @@ const config = {
   },
 };
 
+// ── Generali Central (Future Generali) PRODUCTION — on this same backend ─────
+//
+// The ICICI arrangement (config.iciciProduction above), applied to FG. This one
+// process serves the UAT SPA (uat-site) and the production SPA (www), so it
+// holds both FG environments and picks one PER REQUEST
+// (middleware/fgClientEnvironment.js): the production build declares
+// X-App-Env: prod and gets this profile; the UAT build declares nothing and
+// keeps the FG_* profile, exactly as before. Off until FG_PRODUCTION_ENABLED=true.
+//
+// `config.fg` itself answers with the current request's profile (the getter
+// below), so no FG service, helper or controller names an environment: each
+// reads config.fg as it always did.
+//
+// Connection values and credentials only. The names mirror FG_* as FG_PROD_*,
+// and no host, code, credential or gateway has a default — a production value
+// left unset is reported missing, never quietly taken from UAT. Two kinds of
+// value fall back, each to something that is not UAT's: the service PATHS fall
+// back to FG's documented contract paths, and the gateway identity
+// (USER_IDENTIFIER / USER_ID / VENDOR) to FG's documented 'NA' / 'NA' / '1'.
+// Shared with UAT, because none is a connection value: debug, the SOAP
+// namespace, the receipt date format, timeouts, CORS, the body limit, the
+// /fg-return path, the return-target store and the reconcile protocol knobs.
+const fgUatProfile = config.fg;
+
+const fgProductionFrontendUrl = trimTrailingSlash(process.env.FG_PROD_FRONTEND_URL) || null;
+
+// The production site's origin, from FG_PROD_FRONTEND_URL, when no list is
+// given: the UAT list (uat-site among it) must never be the production list.
+function originOf(url) {
+  try {
+    return [new URL(url).origin];
+  } catch {
+    return [];
+  }
+}
+
+config.fgProduction = {
+  enabled: boolEnvOr('FG_PRODUCTION_ENABLED', false),
+
+  debug: fgUatProfile.debug,
+  soapTempuri: fgUatProfile.soapTempuri,
+  receiptDateWithTime: fgUatProfile.receiptDateWithTime,
+  // A UAT experiment (see FG_SUPPRESS_CLIENT_ID_ON_CRT): never production behaviour.
+  suppressClientIdOnCrt: false,
+
+  boBaseUrl: trimTrailingSlash(requiredEnv('FG_PROD_BO_BASE_URL')),
+  vendorCode: requiredEnv('FG_PROD_VENDOR_CODE'),
+  agentCode: requiredEnv('FG_PROD_AGENT_CODE'),
+  branchCode: requiredEnv('FG_PROD_BRANCH_CODE'),
+  vendorUserId: requiredEnv('FG_PROD_VENDOR_USER_ID') || requiredEnv('FG_PROD_VENDOR_CODE') || null,
+  pdfBaseUrl: trimTrailingSlash(requiredEnv('FG_PROD_PDF_BASE_URL'))
+    || trimTrailingSlash(requiredEnv('FG_PROD_BO_BASE_URL')),
+  // Production's own: Generali Central publish production CreatePolicy on their
+  // API gateway (/FG-Health/1.0/CreatePolicy on apigw), not at UAT's /BO/Service.svc.
+  paths: {
+    boService: requiredEnv('FG_PROD_BO_SERVICE_PATH') || FG.paths.boService,
+    pdfService: requiredEnv('FG_PROD_PDF_SERVICE_PATH') || FG.paths.pdfService,
+  },
+  bancaChannel: requiredEnv('FG_PROD_BANCA_CHANNEL') || null,
+
+  payment: {
+    gatewayUrl: requiredEnv('FG_PROD_PAYMENT_GATEWAY_URL') || null,
+    returnUrl: requiredEnv('FG_PROD_PAYMENT_RETURN_URL') || null,
+    cryptoKey: requiredEnv('FG_PROD_PG_CRYPTO_KEY') || null,
+    cryptoIv: requiredEnv('FG_PROD_PG_CRYPTO_IV') || null,
+    reconcileUrl: requiredEnv('FG_PROD_RECONCILE_URL') || null,
+    reconcileSource: fgUatProfile.payment.reconcileSource,
+    reconcileAmountTolerance: fgUatProfile.payment.reconcileAmountTolerance,
+    userIdentifier: requiredEnv('FG_PROD_PG_USER_IDENTIFIER') || FG.paymentUserIdentifier,
+    userId: requiredEnv('FG_PROD_PG_USER_ID') || FG.paymentUserId,
+    vendor: requiredEnv('FG_PROD_PG_VENDOR') || FG.paymentVendor,
+    resultTtlMs: fgUatProfile.payment.resultTtlMs,
+  },
+
+  ckyc: {
+    baseUrl: trimTrailingSlash(requiredEnv('FG_PROD_CKYC_BASE_URL')) || null,
+    token: requiredEnv('FG_PROD_CKYC_TOKEN') || null,
+    clientId: requiredEnv('FG_PROD_CKYC_CLIENT_ID') || null,
+    systemName: requiredEnv('FG_PROD_CKYC_SYSTEM_NAME') || null,
+  },
+
+  gcKyc: {
+    enabled: boolEnvOr('FG_PROD_GCKYC_ENABLED', false),
+    tokenUrl: requiredEnv('FG_PROD_GCKYC_TOKEN_URL') || null,
+    baseUrl: trimTrailingSlash(requiredEnv('FG_PROD_GCKYC_BASE_URL')) || null,
+    clientKey: requiredEnv('FG_PROD_GCKYC_CLIENT_KEY') || null,
+    clientSecret: requiredEnv('FG_PROD_GCKYC_CLIENT_SECRET') || null,
+    username: requiredEnv('FG_PROD_GCKYC_USERNAME') || null,
+    password: requiredEnv('FG_PROD_GCKYC_PASSWORD') || null,
+    systemName: requiredEnv('FG_PROD_GCKYC_SYSTEM_NAME') || null,
+    tokenSkewSeconds: fgUatProfile.gcKyc.tokenSkewSeconds,
+    // The GC-CKYC API version in its paths (/GCKYC/<version>/…). Generali
+    // Central's production gateway answered for /GCKYC/2.1.0/… and not for UAT's
+    // /GCKYC/3.0.0/… on 17 Dec 2026. Set it only once FG confirm that version
+    // takes the same requests as 3.0.0; unset keeps UAT's.
+    version: requiredEnv('FG_PROD_GCKYC_VERSION') || fgUatProfile.gcKyc.version,
+  },
+
+  frontendUrl: fgProductionFrontendUrl,
+  frontendReturnPath: fgUatProfile.frontendReturnPath,
+  frontendReturnOrigins: splitList(process.env.FG_PROD_FRONTEND_RETURN_ORIGINS).length
+    ? splitList(process.env.FG_PROD_FRONTEND_RETURN_ORIGINS)
+    : originOf(fgProductionFrontendUrl),
+  // One store for both: transaction ids are unique, and each payment's
+  // environment is known from the callback route it returns on.
+  returnTargets: fgUatProfile.returnTargets,
+
+  jsonBodyLimit: fgUatProfile.jsonBodyLimit,
+  corsOrigins: fgUatProfile.corsOrigins,
+};
+
+// The UAT profile, by name, for code that must read it whatever the current
+// request is (boot checks, log redaction). Everything else reads config.fg.
+config.fgUat = fgUatProfile;
+
+// config.fg → the current request's FG profile (helpers/fgEnvironment.helper.js):
+// production inside a request the middleware admitted as X-App-Env: prod,
+// UAT everywhere else — including outside any request.
+Object.defineProperty(config, 'fg', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    return currentFgEnvironment() === 'production' ? config.fgProduction : fgUatProfile;
+  },
+});
+
 // The four variables without which no ITGI call can be made, by name.
 //
 // One definition, two readers: config/validate.js reports them at boot, and
@@ -1218,13 +1348,75 @@ export function itgiIsUnconfigured() {
 // GET /future-generali/config/test answers with them. Keeping it here rather
 // than in any of those is what stops them disagreeing about what "configured"
 // means. Names only, never values.
+//
+// Read off config.fg, so they answer for the current request's FG environment
+// and name its variables (FG_PROD_* in production, see fgVariable).
 export function missingFgVariables() {
   const missing = [];
-  if (!config.fg.boBaseUrl) missing.push('FG_BO_BASE_URL');
-  if (!config.fg.vendorCode) missing.push('FG_VENDOR_CODE');
-  if (!config.fg.agentCode) missing.push('FG_AGENT_CODE');
-  if (!config.fg.branchCode) missing.push('FG_BRANCH_CODE');
+  if (!config.fg.boBaseUrl) missing.push(fgVariable('FG_BO_BASE_URL'));
+  if (!config.fg.vendorCode) missing.push(fgVariable('FG_VENDOR_CODE'));
+  if (!config.fg.agentCode) missing.push(fgVariable('FG_AGENT_CODE'));
+  if (!config.fg.branchCode) missing.push(fgVariable('FG_BRANCH_CODE'));
   return missing;
+}
+
+// A variable's name in an FG environment: FG_BO_BASE_URL → FG_PROD_BO_BASE_URL
+// in production, unchanged in UAT. Names only, never values.
+export function fgVariable(name, environment = currentFgEnvironment()) {
+  return environment === 'production' ? name.replace(/^FG_/, 'FG_PROD_') : name;
+}
+
+// True when none of the production connection variables are set — a server
+// that was simply never given production FG.
+export function fgProductionIsUnconfigured() {
+  const p = config.fgProduction;
+  return !p.boBaseUrl && !p.vendorCode && !p.agentCode && !p.branchCode;
+}
+
+// Generali Central's production hosts, as issued on 17 Dec 2026 (BO service on
+// their API gateway, the policy document on online.futuregenerali.in).
+const FG_PRODUCTION_HOST = /^https?:\/\/(apigw\.generalicentralinsurance\.com|online\.futuregenerali\.in)(?=[:/]|$)/i;
+// What a UAT host looks like: the words config/validate.js's looksLikeUat()
+// knows, plus FG's own UAT tenant fggeneral.in (fgnluat.fggeneral.in).
+const FG_UAT_HOST = /uat|staging|localhost|127\.0\.0\.1|fggeneral\.in/i;
+
+// Why an FG environment must not be used right now, or null.
+//
+// The production profile takes real buyers' money and issues real policies, so
+// it must never point at UAT; the UAT profile is what the UAT SPA (and every
+// tester) reaches, so outside a NODE_ENV=production process it must never point
+// at production — Generali Central asked for no test policies in production.
+export function fgEnvironmentRefusal(environment = currentFgEnvironment()) {
+  if (environment === 'production') {
+    const p = config.fgProduction;
+    if (!p.enabled) {
+      return 'Production Generali Central is not enabled on this server (FG_PRODUCTION_ENABLED).';
+    }
+    const uat = [
+      ['FG_PROD_BO_BASE_URL', p.boBaseUrl],
+      ['FG_PROD_PDF_BASE_URL', p.pdfBaseUrl],
+      ['FG_PROD_PAYMENT_GATEWAY_URL', p.payment.gatewayUrl],
+      ['FG_PROD_GCKYC_BASE_URL', p.gcKyc.baseUrl],
+      ['FG_PROD_GCKYC_TOKEN_URL', p.gcKyc.tokenUrl],
+      ['FG_PROD_CKYC_BASE_URL', p.ckyc.baseUrl],
+      ['FG_PROD_PAYMENT_RETURN_URL', p.payment.returnUrl],
+    ].filter(([, value]) => value && FG_UAT_HOST.test(value)).map(([name]) => name);
+    if (uat.length) {
+      return `${uat.join(', ')} point${uat.length === 1 ? 's' : ''} at a UAT/test host; production buyers must not reach it.`;
+    }
+    return null;
+  }
+  if (config.env !== 'production') {
+    const prod = [
+      ['FG_BO_BASE_URL', fgUatProfile.boBaseUrl],
+      ['FG_PDF_BASE_URL', fgUatProfile.pdfBaseUrl],
+    ].filter(([, value]) => value && FG_PRODUCTION_HOST.test(value)).map(([name]) => name);
+    if (prod.length) {
+      return `${prod.join(', ')} point${prod.length === 1 ? 's' : ''} at Generali Central PRODUCTION, but FG_* is the UAT profile `
+        + 'the UAT site reaches. Production belongs in FG_PROD_*.';
+    }
+  }
+  return null;
 }
 
 // True when NONE of the four are set — a deployment that was simply never given
@@ -1243,10 +1435,10 @@ export function fgIsUnconfigured() {
 // `unverified` (money may have moved) rather than as a failed payment.
 export function missingFgPaymentVariables() {
   const missing = [];
-  if (!config.fg.payment.gatewayUrl) missing.push('FG_PAYMENT_GATEWAY_URL');
-  if (!config.fg.payment.returnUrl) missing.push('FG_PAYMENT_RETURN_URL');
-  if (!config.fg.payment.cryptoKey) missing.push('FG_PG_CRYPTO_KEY');
-  if (!config.fg.payment.cryptoIv) missing.push('FG_PG_CRYPTO_IV');
+  if (!config.fg.payment.gatewayUrl) missing.push(fgVariable('FG_PAYMENT_GATEWAY_URL'));
+  if (!config.fg.payment.returnUrl) missing.push(fgVariable('FG_PAYMENT_RETURN_URL'));
+  if (!config.fg.payment.cryptoKey) missing.push(fgVariable('FG_PG_CRYPTO_KEY'));
+  if (!config.fg.payment.cryptoIv) missing.push(fgVariable('FG_PG_CRYPTO_IV'));
   return missing;
 }
 
@@ -1278,7 +1470,7 @@ export function partialFgGcKycVariables() {
     username: 'FG_GCKYC_USERNAME',
     password: 'FG_GCKYC_PASSWORD',
   };
-  return Object.entries(byKey).filter(([key]) => !gc[key]).map(([, name]) => name);
+  return Object.entries(byKey).filter(([key]) => !gc[key]).map(([, name]) => fgVariable(name));
 }
 
 // The variables without which no ICICI Lombard call can be made, by name —

@@ -28,6 +28,7 @@
     "test:issue-check": "node --test --test-force-exit --experimental-test-module-mocks scripts/test-nivabupa-issue-check.js",
     "test:nivabupa-return": "node --test --test-force-exit --experimental-test-module-mocks scripts/test-nivabupa-return-url.js scripts/test-nivabupa-return-local.js",
     "test:fg-return": "node --test --test-force-exit scripts/test-fg-return-url.js",
+    "test:fg-production": "node --test --test-force-exit scripts/test-fg-production.js",
     "smoke:premium": "node --import ./src/apiLogRegister.js scripts/smoke-premium.js",
     "smoke:journey": "node scripts/smoke-journey.js",
     "smoke:payment": "node scripts/smoke-payment.js",

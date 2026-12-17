@@ -463,6 +463,78 @@ blind replay is how one premium becomes two policies.
 
 ## UAT → production
 
+### Production beside UAT, on one server (how it runs now)
+
+One process at `healthinsurance.tommyandfurry.com` serves the UAT site **and**
+www, so moving `FG_*` to production would send UAT testers to production
+Generali Central. Generali Central forbid test policies there. So production is a
+second profile, `FG_PROD_*`, chosen per request. This is the pattern ICICI's
+`EL_PROD_*` already uses.
+
+| Request | Profile |
+| --- | --- |
+| no `X-App-Env`, or `X-App-Env: uat` (the UAT site) | `FG_*` (UAT) |
+| `X-App-Env: prod` (a www build with `VITE_FG_ENV=prod`) | `FG_PROD_*` |
+| any other `X-App-Env` | 403 `ENVIRONMENT_MISMATCH` |
+| FG's callback on `/future-generali/payment/return` | UAT |
+| FG's callback on `/future-generali/payment/return/production` | production |
+
+- `src/helpers/fgEnvironment.helper.js` holds the environment for the
+  request (AsyncLocalStorage). `config.fg` is a getter that returns the profile
+  for it, so no service code branches on environment.
+- `src/middleware/fgClientEnvironment.js` picks the profile and refuses
+  production, before anything is sent to FG, while `FG_PRODUCTION_ENABLED` is
+  not true or any `FG_PROD_*` host looks like UAT. It refuses the UAT
+  profile when `FG_BO_BASE_URL`/`FG_PDF_BASE_URL` point at FG production.
+- The callback's environment comes from its **path**. FG decrypt nothing
+  for us, and the two environments may use different keys. So the production
+  ResponseURL ends in `/payment/return/production`.
+- Payment results, held proposals and GC-CKYC tokens are kept per environment.
+  A payment token made on www cannot be read or issued from the UAT site, and
+  the reverse also holds.
+- A queued policy PDF remembers the environment that issued it and is fetched
+  from that environment's document service.
+- `GET /future-generali/config/test` reports UAT as before and adds
+  `data.production` (`enabled`, `configured`, `refusal`, `missing`, endpoints;
+  no codes or credentials). The www build shows Generali Central only when
+  `enabled && configured && !refusal`.
+
+Health Absolute production values from Generali Central's sign-off (Dec 2026):
+
+```env
+FG_PROD_BO_BASE_URL=https://apigw.generalicentralinsurance.com
+FG_PROD_BO_SERVICE_PATH=/FG-Health/1.0/CreatePolicy
+FG_PROD_VENDOR_CODE=<issued>        # vendor, agent and branch codes from the sign-off mail
+FG_PROD_AGENT_CODE=<issued>
+FG_PROD_BRANCH_CODE=<issued>
+FG_PROD_PDF_BASE_URL=https://online.futuregenerali.in
+FG_PROD_PDF_SERVICE_PATH=/HealthBuzzPdf/Service1.svc
+FG_PROD_PAYMENT_RETURN_URL=https://healthinsurance.tommyandfurry.com/health/future-generali/payment/return/production
+FG_PROD_FRONTEND_URL=https://www.tommyandfurry.com/insurance/get-quote/health
+# Still to come from Generali Central:
+FG_PROD_BANCA_CHANNEL=
+FG_PROD_PAYMENT_GATEWAY_URL=        # …/Ecom_NL/WEBAPPLN/UI/Common/WebAggPayNew.aspx, host from FG
+FG_PROD_PG_CRYPTO_KEY=              # FG's published response key/IV, unless FG say production differs
+FG_PROD_PG_CRYPTO_IV=
+FG_PROD_RECONCILE_URL=https://gen.futuregenerali.in/quick_pay/quickpay/comservice.asmx
+FG_PROD_GCKYC_ENABLED=true
+FG_PROD_GCKYC_TOKEN_URL= FG_PROD_GCKYC_BASE_URL= FG_PROD_GCKYC_CLIENT_KEY= FG_PROD_GCKYC_CLIENT_SECRET=
+FG_PROD_GCKYC_USERNAME= FG_PROD_GCKYC_PASSWORD= FG_PROD_GCKYC_SYSTEM_NAME=
+FG_PROD_GCKYC_VERSION=              # the production gateway exposes 2.1.0; UAT is 3.0.0
+# Last, once config/test shows data.production.configured: true
+FG_PRODUCTION_ENABLED=true
+```
+
+`npm run test:fg-production` covers all of this against the real app with a
+local mock in place of both FG environments, so nothing is sent to FG.
+
+**Never prove production with a proposal, payment or issuance.** Generali Central
+do not allow test policies there. The first real purchase on www is the
+end-to-end proof, so watch it.
+
+### A server that only ever talks to one environment
+
+On a server that serves one site, `FG_*` alone can point at production.
 Change `.env`. Nothing else.
 
 ```env
@@ -520,7 +592,10 @@ travels on every request, so moving this service is purely a `.env` change.
 ```bash
 npm run smoke:fg              # config + quote + CKYC + payment form. Issues nothing.
 npm run smoke:fg -- --proposal   # additionally runs HealthPreCRTValidate
+npm run test:fg-production    # UAT and production side by side, against a local mock. Sends nothing to FG.
 ```
+
+Never point `smoke:fg` at production: Generali Central forbid test policies there.
 
 Safe by default: the quote leg is a pure read, and the payment form is built but
 never submitted. `--proposal` still issues nothing, but FG's client handshake
@@ -532,7 +607,9 @@ per run, because UAT is a shared tenant and FG key a client record on the PAN.
 ## Files
 
 ```
-src/config/env.js                  config.fg — the only place the environment is read
+src/config/env.js                  config.fg (a getter: UAT or production per request), config.fgUat, config.fgProduction
+src/helpers/fgEnvironment.helper.js  the request's FG environment (AsyncLocalStorage)
+src/middleware/fgClientEnvironment.js  X-App-Env / callback path → profile; refuses a mismatched one
 src/config/defaults.js             FG_DEFAULTS — contract paths only, no host or secret
 src/config/validate.js             boot report, the production rail, the DES-key shape check
 src/constants/fg.constants.js      SOAP ops, products, member shapes, CKYC paths, payment vocabulary
@@ -550,4 +627,5 @@ src/controllers/fg.controller.js   the twelve handlers
 src/routes/fg.routes.js            the route table
 src/routes/index.js                createFgRouter() — CORS, body limits, journey context
 scripts/smoke-fg.js                npm run smoke:fg
+scripts/test-fg-production.js      npm run test:fg-production
 ```

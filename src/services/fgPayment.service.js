@@ -14,6 +14,7 @@ import { validationError, upstreamError } from '../helpers/fg.helper.js';
 import * as fgApi from './fgApi.service.js';
 import * as fgReconcile from './fgReconcile.service.js';
 import * as journeyService from './journey.service.js';
+import { currentFgEnvironment } from '../helpers/fgEnvironment.helper.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Everything between "the buyer presses Pay" and "the policy is issued".
@@ -47,6 +48,14 @@ import * as journeyService from './journey.service.js';
 // around NivaBupa's envelopes, and mapping FG's into them would mean either
 // changing that schema — which the ITGI integration explicitly declined to do,
 // for the same reason — or storing something misleading.
+//
+// ── On environments ─────────────────────────────────────────────────────────
+// One process serves FG UAT and FG production (helpers/fgEnvironment.helper.js).
+// Every proposal and payment result is stamped with the environment it was made
+// in, and is only ever used in that environment: a payment token minted by a
+// production callback cannot be read or issued from the UAT site, nor a UAT one
+// from the production site, and a callback never issues from a proposal kept in
+// the other environment.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const byToken = new Map();
@@ -89,14 +98,26 @@ function sweep(now = Date.now()) {
 function saveProposal(transactionId, proposal) {
   if (!transactionId || !proposal || typeof proposal !== 'object') return false;
   sweep();
-  proposalByTransactionId.set(String(transactionId), { proposal, storedAt: Date.now() });
+  proposalByTransactionId.set(String(transactionId), {
+    proposal,
+    storedAt: Date.now(),
+    environment: currentFgEnvironment(),
+  });
   return true;
 }
 
 function getProposal(transactionId) {
   if (!transactionId) return null;
   const record = proposalByTransactionId.get(String(transactionId));
-  return record ? record.proposal : null;
+  if (!record) return null;
+  if (record.environment !== currentFgEnvironment()) {
+    console.warn(
+      `⚠️  FG proposal for transactionId=${transactionId} was kept in ${record.environment}, `
+      + `not ${currentFgEnvironment()}; not used.`
+    );
+    return null;
+  }
+  return record.proposal;
 }
 
 /**
@@ -114,7 +135,7 @@ function saveResult(result) {
   if (paymentRef && tokenByPaymentRef.has(paymentRef)) {
     const token = tokenByPaymentRef.get(paymentRef);
     const record = byToken.get(token);
-    if (record) {
+    if (record && record.environment === currentFgEnvironment()) {
       record.callbackCount += 1;
       return { token, duplicate: true, record };
     }
@@ -129,6 +150,8 @@ function saveResult(result) {
     callbackCount: 1,
     // null until someone claims it; then { claimedAt, outcome }
     issuance: null,
+    // The environment whose callback route it arrived on. Read and issued only there.
+    environment: currentFgEnvironment(),
   };
   byToken.set(token, record);
   if (paymentRef) tokenByPaymentRef.set(paymentRef, token);
@@ -137,7 +160,10 @@ function saveResult(result) {
 
 function getByToken(token) {
   sweep();
-  return byToken.get(String(token || '')) || null;
+  const record = byToken.get(String(token || '')) || null;
+  // Another environment's payment is unknown here, as an expired one is.
+  if (record && record.environment !== currentFgEnvironment()) return null;
+  return record;
 }
 
 /**

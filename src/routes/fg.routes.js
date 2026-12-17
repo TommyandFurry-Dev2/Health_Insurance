@@ -50,6 +50,10 @@ router.post('/future-generali/payment/session', controller.createPaymentSession)
 // `all`, not `post`: the observed callback is a form POST, but a payment outcome
 // is not the place to assume the method will never change.
 router.all('/future-generali/payment/return', controller.handlePaymentReturn);
+// Production payments' callback (FG_PROD_PAYMENT_RETURN_URL). The same handler:
+// middleware/fgClientEnvironment.js runs it in production, so it decrypts with
+// the production key and revalidates against production.
+router.all('/future-generali/payment/return/production', controller.handlePaymentReturn);
 
 router.get('/future-generali/payment/result/:token', controller.getPaymentResult);
 router.post('/future-generali/payment/issue', controller.issueAfterPayment);
