@@ -23,12 +23,18 @@ import { runInFgEnvironment } from '../helpers/fgEnvironment.helper.js';
 // record of a payment, so even one arriving after production was switched off
 // is read and kept (in the environment whose key encrypted it).
 //
+// The policy document's download route is opened as a plain link (the browser
+// renders the PDF itself), and a link cannot carry a header, so that one GET
+// also takes ?env=prod. A header, when present, wins. Nowhere else is the query
+// read: every other call is made by the page's own code, with the header.
+//
 // A guard against a build reaching the wrong FG, not access control: anyone can
 // set a header, but production FG is what the public production site offers
 // anyway. Preflights and GET /future-generali/config/test pass untouched.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const HEADER = 'X-App-Env';
+const PDF_DOWNLOAD = /^\/policy\/[^/]+\/pdf\/download$/;
 
 export const FG_PRODUCTION_RETURN_SUFFIX = '/payment/return/production';
 
@@ -38,7 +44,8 @@ export function requireFgClientEnvironment(req, res, next) {
   if (req.path === FG_PRODUCTION_RETURN_SUFFIX) return runInFgEnvironment('production', next);
   if (req.path === '/payment/return') return runInFgEnvironment('uat', next);
 
-  const declared = String(req.get(HEADER) || '').trim().toLowerCase();
+  const fromLink = req.method === 'GET' && PDF_DOWNLOAD.test(req.path) ? req.query?.env : undefined;
+  const declared = String(req.get(HEADER) || fromLink || '').trim().toLowerCase();
   const environment = declared === 'prod' ? 'production' : 'uat';
   const refusal = declared && !['uat', 'prod'].includes(declared)
     ? `Unknown ${HEADER} "${declared}" — expected uat or prod.`

@@ -459,6 +459,25 @@ test('policy PDF: each site asks its own FG document service', async () => {
   assert.match(live.calls[0].body, /<tem:PolicyNO>FHA-16-27-0000001-00-000<\/tem:PolicyNO>/);
 });
 
+test('the PDF download link (no header possible) picks production with ?env=prod, and only there', async () => {
+  const uat = await capture(() => call('GET', '/policy/FHA-51-26-0000932-00-000/pdf/download'));
+  assert.equal(uat.calls[0]?.path, '/uatpdf/TCSPDFService/Service1.svc');
+  const live = await capture(() => call('GET', '/policy/FHA-16-27-0000003-00-000/pdf/download?env=prod'));
+  assert.equal(live.calls[0]?.path, '/livepdf/HealthBuzzPdf/Service1.svc');
+  // Elsewhere the query is ignored: a quote asking ?env=prod without the header stays UAT.
+  const quote = await capture(() => call('POST', '/quote?env=prod', quoteBody()));
+  assert.equal(quote.calls[0]?.path, '/uat/BO/Service.svc');
+  // And the link is refused like a header while production is off.
+  config.fgProduction.enabled = false;
+  try {
+    const off = await capture(() => call('GET', '/policy/FHA-16-27-0000003-00-000/pdf/download?env=prod'));
+    assert.equal(off.result.status, 403);
+    assert.equal(off.calls.length, 0);
+  } finally {
+    config.fgProduction.enabled = true;
+  }
+});
+
 test('a queued policy PDF is tagged with the issuing environment and fetched from it later, outside any request', async () => {
   assert.equal(policyPdf.environmentOf('fg'), 'uat');
   assert.equal(runInFgEnvironment('production', () => policyPdf.environmentOf('fg')), 'prod');

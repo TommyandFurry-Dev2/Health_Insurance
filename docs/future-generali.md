@@ -478,6 +478,7 @@ second profile, `FG_PROD_*`, chosen per request. This is the pattern ICICI's
 | any other `X-App-Env` | 403 `ENVIRONMENT_MISMATCH` |
 | FG's callback on `/future-generali/payment/return` | UAT |
 | FG's callback on `/future-generali/payment/return/production` | production |
+| `GET …/policy/:no/pdf/download?env=prod` (a plain link, so no header is possible) | production |
 
 - `src/helpers/fgEnvironment.helper.js` holds the environment for the
   request (AsyncLocalStorage). `config.fg` is a getter that returns the profile
