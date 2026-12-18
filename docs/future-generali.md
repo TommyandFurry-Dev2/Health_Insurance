@@ -512,12 +512,15 @@ FG_PROD_PDF_BASE_URL=https://online.futuregenerali.in
 FG_PROD_PDF_SERVICE_PATH=/HealthBuzzPdf/Service1.svc
 FG_PROD_PAYMENT_RETURN_URL=https://healthinsurance.tommyandfurry.com/health/future-generali/payment/return/production
 FG_PROD_FRONTEND_URL=https://www.tommyandfurry.com/insurance/get-quote/health
-# Still to come from Generali Central:
-FG_PROD_BANCA_CHANNEL=
-FG_PROD_PAYMENT_GATEWAY_URL=        # …/Ecom_NL/WEBAPPLN/UI/Common/WebAggPayNew.aspx, host from FG
-FG_PROD_PG_CRYPTO_KEY=              # FG's published response key/IV, unless FG say production differs
-FG_PROD_PG_CRYPTO_IV=
+# Payment ("IVR (PAYU)" in the sign-off = PaymentOption 3 on FG's gateway page). From FG's
+# NewPaymentIntegration v1.39 ("Payment Request - LIVE", "Common reconciliation service"); the
+# response key and IV are fixed for every partner ("Don't change the EncryptionKey"), so the same as FG_PG_*.
+FG_PROD_PAYMENT_GATEWAY_URL=https://online.futuregenerali.in/Ecom_NL/WEBAPPLN/UI/Common/WebAggPayNew.aspx
+FG_PROD_PG_CRYPTO_KEY=<same as FG_PG_CRYPTO_KEY>
+FG_PROD_PG_CRYPTO_IV=<same as FG_PG_CRYPTO_IV>
 FG_PROD_RECONCILE_URL=https://gen.futuregenerali.in/quick_pay/quickpay/comservice.asmx
+# Still to come from Generali Central:
+FG_PROD_BANCA_CHANNEL=              # UAT and FG's FHA samples use "Retail sales to Saving Account Customers"
 FG_PROD_GCKYC_ENABLED=true
 FG_PROD_GCKYC_TOKEN_URL= FG_PROD_GCKYC_BASE_URL= FG_PROD_GCKYC_CLIENT_KEY= FG_PROD_GCKYC_CLIENT_SECRET=
 FG_PROD_GCKYC_USERNAME= FG_PROD_GCKYC_PASSWORD= FG_PROD_GCKYC_SYSTEM_NAME=
