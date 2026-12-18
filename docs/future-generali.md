@@ -532,9 +532,11 @@ FG_PROD_GCKYC_CLIENT_SECRET=<from the collection>
 FG_PROD_GCKYC_USERNAME=WebAgg
 FG_PROD_GCKYC_PASSWORD=<from the collection>
 FG_PROD_GCKYC_VERSION=2.1.0
-# Still to come from Generali Central (the server IP is already whitelisted): NOVACRED's own system
-# name. The collection's samples use other partners' (PRIMEWEALTH, PROBUS); never use those.
-FG_PROD_GCKYC_SYSTEM_NAME=
+# Our vendor code (business decision, 18 Dec 2026; FG not yet asked to confirm). The collection's
+# samples use other partners' names (PRIMEWEALTH, PROBUS): never use those. FG's UAT accepts any
+# system name (KYCWEBAGG, NOVACRED and a made-up one all answered alike), so UAT cannot tell
+# whether production knows this one: watch the first buyer sent to FG's KYC page.
+FG_PROD_GCKYC_SYSTEM_NAME=NOVACRED
 # Last, once config/test shows data.production.configured: true
 FG_PRODUCTION_ENABLED=true
 ```
