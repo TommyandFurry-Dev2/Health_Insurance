@@ -521,11 +521,20 @@ FG_PROD_PG_CRYPTO_IV=<same as FG_PG_CRYPTO_IV>
 FG_PROD_RECONCILE_URL=https://gen.futuregenerali.in/quick_pay/quickpay/comservice.asmx
 # Not in the sign-off mail, so the UAT value (business decision, 18 Dec 2026):
 FG_PROD_BANCA_CHANNEL=Retail sales to Saving Account Customers
-# Still to come from Generali Central (the server IP is already whitelisted):
+# GC-CKYC production, from Generali Central's CKYC_Gateway_Prod_OTP Postman collection (Dec 2026).
+# Same request fields as UAT; only the version in the path differs. Client key and secret = the
+# collection's "token" request Authorization header, base64-decoded (key:secret).
 FG_PROD_GCKYC_ENABLED=true
-FG_PROD_GCKYC_TOKEN_URL= FG_PROD_GCKYC_BASE_URL= FG_PROD_GCKYC_CLIENT_KEY= FG_PROD_GCKYC_CLIENT_SECRET=
-FG_PROD_GCKYC_USERNAME= FG_PROD_GCKYC_PASSWORD= FG_PROD_GCKYC_SYSTEM_NAME=
-FG_PROD_GCKYC_VERSION=              # the production gateway exposes 2.1.0; UAT is 3.0.0
+FG_PROD_GCKYC_TOKEN_URL=https://apim.generalicentralinsurance.com/oauth2/token
+FG_PROD_GCKYC_BASE_URL=https://apigw.generalicentralinsurance.com
+FG_PROD_GCKYC_CLIENT_KEY=<from the collection>
+FG_PROD_GCKYC_CLIENT_SECRET=<from the collection>
+FG_PROD_GCKYC_USERNAME=WebAgg
+FG_PROD_GCKYC_PASSWORD=<from the collection>
+FG_PROD_GCKYC_VERSION=2.1.0
+# Still to come from Generali Central (the server IP is already whitelisted): NOVACRED's own system
+# name. The collection's samples use other partners' (PRIMEWEALTH, PROBUS); never use those.
+FG_PROD_GCKYC_SYSTEM_NAME=
 # Last, once config/test shows data.production.configured: true
 FG_PRODUCTION_ENABLED=true
 ```
