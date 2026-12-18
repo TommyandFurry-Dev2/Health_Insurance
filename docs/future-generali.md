@@ -519,8 +519,9 @@ FG_PROD_PAYMENT_GATEWAY_URL=https://online.futuregenerali.in/Ecom_NL/WEBAPPLN/UI
 FG_PROD_PG_CRYPTO_KEY=<same as FG_PG_CRYPTO_KEY>
 FG_PROD_PG_CRYPTO_IV=<same as FG_PG_CRYPTO_IV>
 FG_PROD_RECONCILE_URL=https://gen.futuregenerali.in/quick_pay/quickpay/comservice.asmx
-# Still to come from Generali Central:
-FG_PROD_BANCA_CHANNEL=              # UAT and FG's FHA samples use "Retail sales to Saving Account Customers"
+# Not in the sign-off mail, so the UAT value (business decision, 18 Dec 2026):
+FG_PROD_BANCA_CHANNEL=Retail sales to Saving Account Customers
+# Still to come from Generali Central (the server IP is already whitelisted):
 FG_PROD_GCKYC_ENABLED=true
 FG_PROD_GCKYC_TOKEN_URL= FG_PROD_GCKYC_BASE_URL= FG_PROD_GCKYC_CLIENT_KEY= FG_PROD_GCKYC_CLIENT_SECRET=
 FG_PROD_GCKYC_USERNAME= FG_PROD_GCKYC_PASSWORD= FG_PROD_GCKYC_SYSTEM_NAME=
