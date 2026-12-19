@@ -21,6 +21,8 @@
 // a localhost value onto a server. Missing, it is silently skipped; a server
 // never has one. Gitignored.
 // ─────────────────────────────────────────────────────────────────────────────
+import { fileURLToPath } from 'node:url';
+
 import dotenv from 'dotenv';
 
 import {
@@ -161,6 +163,10 @@ const localPort = numberEnvOr('PORT', APP_DEFAULTS.port);
 // literal need it and one of them (the KYC callback) is built from it.
 const frontendUrl = process.env.FRONTEND_URL
   || (isDevelopment ? APP_DEFAULTS.devFrontendUrl : APP_DEFAULTS.prodFrontendUrl);
+
+// IndusInd's environment, read once: it labels stored rows and decides whether
+// the UAT kit's pincode list stands in for an unset INDUSIND_PINCODE_MASTER_FILE.
+const indusindEnvironment = String(process.env.INDUSIND_ENVIRONMENT || 'uat').trim().toLowerCase() === 'production' ? 'production' : 'uat';
 
 // Each ICICI path and the variable that sets it — one table for both profiles
 // (UAT EL_*_PATH, production EL_PROD_*_PATH), so a path and the variable named
@@ -1109,8 +1115,9 @@ const config = {
   indusind: {
     // Which IndusInd environment INDUSIND_BASE_URL and the credentials belong
     // to: 'uat' (default) or 'production'. Labels stored rows UAT / PROD; it
-    // changes no URL and no behaviour.
-    environment: String(process.env.INDUSIND_ENVIRONMENT || 'uat').trim().toLowerCase() === 'production' ? 'production' : 'uat',
+    // changes no URL. Its one effect beyond the label: in UAT an unset
+    // INDUSIND_PINCODE_MASTER_FILE falls back to the kit's PIN codes (below).
+    environment: indusindEnvironment,
     baseUrl: trimTrailingSlash(requiredEnv('INDUSIND_BASE_URL')) || null,
     // In the body of every Coverage / Premium / Proposal / ProposalStatus call,
     // and as userID on the payment URL ("to be same as sent in proposal creation").
@@ -1148,8 +1155,13 @@ const config = {
     // Pincode → StateID / DistrictID / CityID (/ AreaID). Proposal creation
     // needs these IDs; the kit names a "Pin code Master" and "City Master" but
     // does not contain them. A CSV IndusInd supply, converted to the columns
-    // docs/indusind.md lists. Unset = GET /indusind/pincode answers 503.
-    pincodeMasterFile: requiredEnv('INDUSIND_PINCODE_MASTER_FILE') || null,
+    // docs/indusind.md lists. Unset in UAT = the PIN codes of IndusInd's own kit
+    // samples (INDUSIND_DEFAULTS.uatPincodeMasterFile), so a UAT proposal can be
+    // made for them; unset in production = GET /indusind/pincode answers 503.
+    pincodeMasterFile: requiredEnv('INDUSIND_PINCODE_MASTER_FILE')
+      || (indusindEnvironment === 'uat' ? fileURLToPath(new URL(`../../${IN.uatPincodeMasterFile}`, import.meta.url)) : null),
+    // True when that fallback is in use: boot and config/test say so.
+    pincodeMasterIsUatKit: !requiredEnv('INDUSIND_PINCODE_MASTER_FILE') && indusindEnvironment === 'uat',
 
     // Hosts the policy schedule DownloadLink may point at (and subdomains).
     documentHosts: splitList(process.env.INDUSIND_DOCUMENT_HOSTS || IN.documentHosts),
@@ -1190,6 +1202,7 @@ const config = {
     cholaPolicyGeneration: numberEnvOr('CHOLA_POLICY_GENERATION_TIMEOUT_MS', TIMEOUT_DEFAULTS.cholaPolicyGeneration),
     galaxy: numberEnvOr('GX_API_TIMEOUT_MS', TIMEOUT_DEFAULTS.galaxy),
     indusind: numberEnvOr('INDUSIND_API_TIMEOUT_MS', TIMEOUT_DEFAULTS.indusind),
+    indusindProposal: numberEnvOr('INDUSIND_PROPOSAL_TIMEOUT_MS', TIMEOUT_DEFAULTS.indusindProposal),
     indusindDocument: numberEnvOr('INDUSIND_DOCUMENT_TIMEOUT_MS', TIMEOUT_DEFAULTS.indusindDocument),
   },
 };

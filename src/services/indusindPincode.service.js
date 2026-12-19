@@ -10,8 +10,9 @@ import { configError, notFoundError, validationError, indusindLog as logger } fr
 // Both proposal APIs need CommunicationAddress.StateID, DistrictID and CityID
 // (and Pincode). The kit's masters give the 40 states but no district or city
 // list and no pincode mapping, so these IDs cannot be derived here. Until
-// IndusInd send their pincode master, GET /indusind/pincode/:pin answers 503,
-// and the website cannot build a proposal — which is the honest outcome.
+// IndusInd send their pincode master, UAT falls back to the few PIN codes their
+// kit samples carry (INDUSIND_DEFAULTS.uatPincodeMasterFile); production
+// answers 503 and the website cannot build a proposal — the honest outcome.
 //
 // The file: INDUSIND_PINCODE_MASTER_FILE, a CSV with a header row. Our own
 // layout, so that IndusInd's master can be exported into it unchanged in
@@ -108,7 +109,9 @@ export function pincodeMasterStatus() {
   if (!config.indusind.pincodeMasterFile) return { configured: false, rows: 0 };
   try {
     const { rows, byPin } = load();
-    return { configured: true, rows, pincodes: byPin.size };
+    // 'uat-kit': INDUSIND_PINCODE_MASTER_FILE is unset and IndusInd is UAT, so only
+    // the PIN codes of IndusInd's kit samples can be proposed.
+    return { configured: true, rows, pincodes: byPin.size, source: config.indusind.pincodeMasterIsUatKit ? 'uat-kit' : 'file' };
   } catch (error) {
     return { configured: false, rows: 0, problem: error.message };
   }

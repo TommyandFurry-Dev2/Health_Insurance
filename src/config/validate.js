@@ -553,7 +553,11 @@ export function validateConfig({ strict = process.env.STRICT_ENV === '1' } = {})
         console.warn('');
       }
     }
-    if (!ind.pincodeMasterFile || !fs.existsSync(ind.pincodeMasterFile)) {
+    if (ind.pincodeMasterIsUatKit && ind.pincodeMasterFile && fs.existsSync(ind.pincodeMasterFile)) {
+      console.warn('  ⚠️  INDUSIND_PINCODE_MASTER_FILE is not set: UAT uses the PIN codes of IndusInd\'s kit samples');
+      console.warn('       (123401, 370001, 395004, 400001, 400013, 516293, 560077). Other PINs can be quoted, not proposed.');
+      console.warn('');
+    } else if (!ind.pincodeMasterFile || !fs.existsSync(ind.pincodeMasterFile)) {
       console.warn('  ⚠️  INDUSIND_PINCODE_MASTER_FILE is not set or not found: proposals need StateID /');
       console.warn('       DistrictID / CityID from IndusInd\'s pincode master, and GET /indusind/pincode answers 503.');
       console.warn('');

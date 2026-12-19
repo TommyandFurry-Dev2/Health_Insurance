@@ -466,6 +466,11 @@ export const INDUSIND_DEFAULTS = {
   documentHosts: 'reliancegeneral.co.in',
   // A policy schedule larger than this is refused.
   maxDocumentBytes: 15 * 1024 * 1024,
+  // UAT only, while INDUSIND_PINCODE_MASTER_FILE is unset: the PIN codes whose
+  // StateID / DistrictID / CityID IndusInd's own kit samples carry (proposal and
+  // premium JSON logs), relative to the repo root. Never used in production:
+  // there an unset file answers 503, as before.
+  uatPincodeMasterFile: 'src/constants/indusind/pincode-master-uat-kit.csv',
 };
 
 // Novacred's own channel identity on every UW Decision / Data Push request
@@ -582,6 +587,10 @@ export const TIMEOUT_DEFAULTS = {
   // like ICICI and Chola, under the SPA's 60s budget. ProposalCreation is never
   // retried, so its one attempt gets the whole budget.
   indusind: 30000,
+  // ProposalCreation alone: IndusInd's UAT had not answered a Health Infinity
+  // proposal after 30s on 19 Dec 2026, while its quotes took 3-4s. Never
+  // retried, so this is the whole wait; under the website's 100s indusindClient.
+  indusindProposal: 90000,
   // The policy schedule PDF, fetched from IndusInd's DownloadLink.
   indusindDocument: 60000,
 };

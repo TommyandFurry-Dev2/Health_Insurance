@@ -306,6 +306,8 @@ export async function proposal(productKey, body) {
   const request = withCredentials(forProduct(product, body));
   const response = await indusindRequest({
     opName: `${product.key.toLowerCase()} proposal`, method: 'POST', url, headers: apimHeaders(), data: request, maxRetries: 0,
+    // Slower than the other operations at IndusInd's UAT (INDUSIND_PROPOSAL_TIMEOUT_MS).
+    timeoutMs: config.timeouts.indusindProposal,
   });
   const exchange = exchangeOf(response, { url, method: 'POST', request });
   if (response.status < 200 || response.status >= 300) throw Object.assign(httpFailure(response, 'proposal'), { exchange });

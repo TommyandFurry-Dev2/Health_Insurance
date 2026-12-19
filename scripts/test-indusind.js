@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 // ── 0. The socket block, before anything else ───────────────────────────────
 
@@ -323,7 +324,7 @@ const NO_ERRORS = { ErrMessages: '', ErrorCode: null, ErrorDetect: null, Referal
 
 const mockState = {
   premiumErrors: null, premiumStatus: 200, failStatusTimes: 0,
-  proposalSeq: 0, proposalStatus: 200, referral: null,
+  proposalSeq: 0, proposalStatus: 200, proposalDelayMs: 0, referral: null,
   ckyc: 'verified', proposalStatusAnswer: () => null, scheduleLink: null,
 };
 
@@ -335,7 +336,8 @@ const premiumHandler = (final) => (e) => {
 };
 on(PATHS.infPremium, premiumHandler(11800));
 on(PATHS.gainPremium, premiumHandler(9836));
-const proposalHandler = (final) => (e) => {
+const proposalHandler = (final) => async (e) => {
+  if (mockState.proposalDelayMs) await new Promise((resolve) => setTimeout(resolve, mockState.proposalDelayMs));
   if (mockState.proposalStatus !== 200) return { status: mockState.proposalStatus, text: 'Bad Gateway' };
   mockState.proposalSeq += 1;
   const proposalNo = `R1812260${String(mockState.proposalSeq).padStart(4, '0')}`;
@@ -453,6 +455,38 @@ await test('no pincode master → 503 naming INDUSIND_PINCODE_MASTER_FILE', asyn
   }
 });
 
+await test('INDUSIND_PINCODE_MASTER_FILE unset → the kit PIN codes in UAT, nothing in production', async () => {
+  // Config is read once per process: a child reads it with each environment.
+  const read = (environment) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', [
+    "const { default: c } = await import('./src/config/env.js');",
+    'console.log(JSON.stringify({ file: c.indusind.pincodeMasterFile, kit: c.indusind.pincodeMasterIsUatKit }));',
+  ].join('\n')], {
+    cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
+    env: { ...process.env, INDUSIND_ENVIRONMENT: environment, INDUSIND_PINCODE_MASTER_FILE: '' },
+    encoding: 'utf8',
+  }).trim().split('\n').pop());
+  const uat = read('uat');
+  eq(uat.kit, true, 'UAT uses the kit list');
+  assert(uat.file && fs.existsSync(uat.file) && uat.file.endsWith('pincode-master-uat-kit.csv'), `kit file ${uat.file}`);
+  eq(read('production'), { file: null, kit: false }, 'production has no fallback');
+
+  const saved = [config.indusind.pincodeMasterFile, config.indusind.pincodeMasterIsUatKit];
+  config.indusind.pincodeMasterFile = uat.file;
+  config.indusind.pincodeMasterIsUatKit = true;
+  try {
+    const ids = async (pin) => (await call('GET', `/indusind/pincode/${pin}`)).json.data.matches.map((m) => [m.stateId, m.districtId, m.cityId]);
+    // The IDs of IndusInd's own samples (Infinity premium/proposal logs, Gain proposal logs).
+    eq(await ids('400013'), [[21, 321, 238881]], 'Mumbai 400013');
+    eq(await ids('560077'), [[17, 219, 540312]], 'Bengaluru 560077');
+    eq(await ids('395004'), [[12, 150, 539878]], 'Surat 395004');
+    eq((await call('GET', '/indusind/pincode/110001')).status, 404, 'a PIN outside the kit');
+    const status = (await call('GET', '/indusind/config/test')).json.pincodeMaster;
+    eq([status.source, status.pincodes, status.rows], ['uat-kit', 7, 7], 'config/test says uat-kit');
+  } finally {
+    [config.indusind.pincodeMasterFile, config.indusind.pincodeMasterIsUatKit] = saved;
+  }
+});
+
 // ═════════════════════════════════════════════════════════════════════════════
 heading('B. Quote: coverage and premium');
 
@@ -561,6 +595,27 @@ await test('a proposal without the nominee → 400 naming NomineeDetails, nothin
   eq(r.status, 400, 'status');
   assert(r.json.error.details.missing.includes('NomineeDetails.FirstName'), r.text);
   eq(sentSince(n).length, 0, 'nothing sent');
+});
+
+await test('a proposal waits INDUSIND_PROPOSAL_TIMEOUT_MS, not the other calls\' timeout; one attempt either way', async () => {
+  const saved = [config.timeouts.indusind, config.timeouts.indusindProposal];
+  eq(saved[1], 90000, 'default 90 s');
+  config.timeouts.indusind = 100;
+  config.timeouts.indusindProposal = 3000;
+  mockState.proposalDelayMs = 400;
+  try {
+    const ok = await call('POST', '/indusind/health-infinity/proposal', INF_BODY);
+    eq(ok.status, 200, `slower than INDUSIND_API_TIMEOUT_MS, inside INDUSIND_PROPOSAL_TIMEOUT_MS: ${ok.text.slice(0, 200)}`);
+    config.timeouts.indusindProposal = 100;
+    const n = received.length;
+    const late = await call('POST', '/indusind/health-infinity/proposal', INF_BODY);
+    eq([late.status, late.json.error.code], [504, 'TIMEOUT_ERROR'], 'past INDUSIND_PROPOSAL_TIMEOUT_MS');
+    eq(sentSince(n).length, 1, 'not retried');
+  } finally {
+    [config.timeouts.indusind, config.timeouts.indusindProposal] = saved;
+    mockState.proposalDelayMs = 0;
+    await new Promise((resolve) => setTimeout(resolve, 450)); // the late answer lands before the next test
+  }
 });
 
 await test('a proposal is never retried: one 502 → one attempt', async () => {
