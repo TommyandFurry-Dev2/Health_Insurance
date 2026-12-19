@@ -9,6 +9,7 @@ import {
 import { checkQuickQuote } from '../helpers/galaxyDictionary.helper.js';
 import { istDate } from '../helpers/galaxyKeyDay.helper.js';
 import { galaxyClient } from './galaxyClient.service.js';
+import { rememberProposal } from './galaxyCollection.service.js';
 import { keyFingerprint } from './galaxyKeyStore.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -56,12 +57,17 @@ export async function getQuote(input) {
   return envelope('getQuote', data, res);
 }
 
-/** saveFullProposal. `input` is the decrypted proposal body. */
+/**
+ * saveFullProposal. `input` is the decrypted proposal body. An accepted new
+ * proposal is kept, as sent, for its payment to be attached once paid
+ * (galaxyCollection.service.js); GHI's answer is returned unchanged.
+ */
 export async function createProposal(input) {
   assertConfigured();
   const payload = { productCode: GALAXY_PRODUCT_CODES.MARVEL, ...input };
   requireFields(payload, ['productCode'], 'GX saveFullProposal');
   const res = await galaxyClient().call({ operation: 'saveProposal', payload });
+  rememberProposal(payload, res.data);
   return envelope('createProposal', res.data, res);
 }
 

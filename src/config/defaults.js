@@ -425,6 +425,11 @@ export const GALAXY_DEFAULTS = {
   payment: {
     storeDir: './data/galaxy-payments',
     tokenTtlSeconds: 3600,
+    // After GHI's Collection callback marks an order paid, send its proposal again
+    // with the payment attached (galaxyCollection.service.js). GX_COLLECTION_ATTACH=false
+    // stops that; the order then says why, and scripts/galaxy-attach-collection.js
+    // can send it later.
+    attachCollection: true,
   },
 };
 

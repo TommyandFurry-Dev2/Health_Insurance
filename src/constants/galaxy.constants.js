@@ -96,6 +96,38 @@ export const GALAXY_API_NAMES = Object.freeze({
   getCurrentPubKey: 'GALAXY_GET_CURRENT_PUB_KEY',
   getNextPubKey: 'GALAXY_GET_NEXT_PUB_KEY',
   rotateKeys: 'GALAXY_ROTATE_KEYS',
+  // The proposal sent again with the payment attached (galaxyCollection.service.js).
+  collectionProposal: 'GALAXY_SAVE_FULL_PROPOSAL_COLLECTION',
+});
+
+// ── The payment attached to a proposal (services/galaxyCollection.service.js) ─
+//
+// What saveFullProposal must carry for GHI to convert a paid proposal. These are
+// GHI's own values: the request GHI sent us on 15 Dec 2026 to re-trigger
+// a paid proposal, and the request GHI accepted on 16 Dec 2026 (a UAT proposal sent
+// by hand) and converted to a policy the same day. The spec marks the str*
+// fields optional and gives no values for them; GHI's request did.
+export const GALAXY_COLLECTION_PROPOSAL = Object.freeze({
+  tVCTypeOfActionFlag: 'REJECT',
+  collectionFlag: 'Y',
+  roleCode: '',
+  strCompany: 'GHI',
+  strCountry: 'IND',
+  strState: 'ALL',
+  strProductId: '',
+  strProductName: '',
+  strBranchCode: '10001',
+  issueQuoteFlag: 'Y',
+  issueQuoteConfirmFlag: '',
+});
+
+// collectionPaymentDetails' fixed values. The spec's sample and GHI's own request
+// both say collectionStatus "PENDING" and collectionSource "Online PG". The spec
+// has no field for the payment type or the gateway: those stay on our order.
+export const GALAXY_COLLECTION_DETAILS = Object.freeze({
+  currency: 'INR',
+  collectionSource: 'Online PG',
+  collectionStatus: 'PENDING',
 });
 
 // ── Payment (after createOrder) ─────────────────────────────────────────────

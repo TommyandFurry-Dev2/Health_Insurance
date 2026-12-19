@@ -1086,6 +1086,9 @@ const config = {
         ...(isDevelopment || isLoopbackUrl(frontendUrl) ? splitList(APP_DEFAULTS.devFrontendReturnOrigins) : []),
       ],
       storeDir: envOr('GX_PAYMENT_STORE_DIR', GX.payment.storeDir),
+      // On by default: a paid order's proposal is sent again with the payment
+      // attached, so GHI can convert it (services/galaxyCollection.service.js).
+      attachCollection: boolEnvOr('GX_COLLECTION_ATTACH', GX.payment.attachCollection),
     },
 
     // Falls back to the NivaBupa/global list so one origin allow-list covers the

@@ -9,6 +9,7 @@ import { galaxyLog as logger, configError, galaxyError } from '../helpers/galaxy
 import { GxCrypto } from '../helpers/galaxyCrypto.helper.js';
 import * as galaxyApi from './galaxyApi.service.js';
 import { galaxyClient } from './galaxyClient.service.js';
+import * as collection from './galaxyCollection.service.js';
 import { GALAXY_ORDER, GALAXY_POLICY, GALAXY_RESULT } from './policyAdapters.js';
 import { observe } from './policyRecorder.service.js';
 
@@ -27,6 +28,9 @@ import { observe } from './policyRecorder.service.js';
 //                   /galaxy-return page with ?ref=<orderId>.
 //   status        → GET /galaxy-health/payment/status/:orderId, what the
 //                   /galaxy-return page reads.
+//   collection    → once the callback marks an order paid, its proposal is sent
+//                   to GHI again with the payment attached, the proposal GHI
+//                   convert (galaxyCollection.service.js; see "Collection").
 //   policy        → POST /galaxy-health/policy/callback, server to server, with
 //                   a token from the same token API (or /policy/token, the
 //                   same token in the shape GHI's "Proposal Consumer Callback"
@@ -267,13 +271,21 @@ function findOrder({ orderId, proposalNo }) {
   return ordersForProposal(proposalNo)[0] || null;
 }
 
-/** Every order this server holds for a proposal number, newest first. */
+/**
+ * Every order this server holds for a proposal number, newest first: the
+ * proposal it was created for, or the proposal its payment was attached to
+ * (order.collection.proposalNumber, the one GHI convert).
+ */
 function ordersForProposal(proposalNo) {
   let files = [];
   try { files = fs.readdirSync(dir('orders')).filter((f) => f.endsWith('.json')); } catch { return []; }
-  return files.map((f) => readJson(dir('orders', f))).filter((o) => o && o.proposalNumber === proposalNo)
+  return files.map((f) => readJson(dir('orders', f))).filter((o) => o && isForProposal(o, proposalNo))
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
+
+/** True when the order was created for `proposalNo`, or its payment was attached to it. */
+const isForProposal = (order, proposalNo) => Boolean(proposalNo)
+  && (order.proposalNumber === proposalNo || order.collection?.proposalNumber === proposalNo);
 
 /**
  * createOrder with the SPA's return page kept beside it. The page is checked
@@ -704,8 +716,14 @@ function apply(opened, { via, trusted, captureFile }) {
   const updated = withResult(order, opened, decision, { via, trusted, captureFile });
   if (decision.setsStatus) void observe({ apiName: GALAXY_RESULT, responsePayload: { orderId: order.orderId, status: decision.setsStatus } });
   logDecision(order, fields, decision, { via, captureFile });
-  return saveOrder(updated);
+  const saved = saveOrder(updated);
+  // Paid: attach the payment to the proposal, after the callback is answered.
+  if (paidByCollection(decision, fields)) void attachCollection(saved.orderId, { trigger: 'callback', defer: true });
+  return saved;
 }
+
+/** True when this result just marked its order paid by GHI's Collection callback. */
+const paidByCollection = (decision, fields) => decision.setsStatus === GALAXY_PAYMENT_STATUS.CHARGED && isCollection(fields);
 
 /**
  * The Collection callback's reply, as GHI expect it (Ragul D, GHI, 16 Dec 2026,
@@ -841,6 +859,9 @@ export function noteUnreadBody(via, req, error) {
 //   * with orderId: that order, which must be for referenceNo
 //   * without: the proposal's CHARGED order (the newest), else its newest order
 //   * refId, when both sides have one, must be the order's
+// "For referenceNo" and "the order's refId" mean the proposal the order was
+// created for, or the one its payment was attached to (order.collection): GHI
+// convert the second, and their spec says referenceNo is createOrder's, the first.
 // Once recorded it is kept: the same number again is a duplicate (200); another
 // number for an order that has one is refused (409) for a person to check with
 // GHI. Every request is captured before anything is decided, like the payment
@@ -903,13 +924,13 @@ function orderForPolicy(f) {
   if (f.orderId) {
     order = getOrder(f.orderId);
     if (!order) return { order: null, refusal: { status: 404, code: 'NOT_FOUND', note: 'no order with this orderId on this server' } };
-    if (order.proposalNumber !== f.referenceNo) return { order, refusal: { status: 409, code: 'CONFLICT', note: 'orderId is for another referenceNo' } };
+    if (!isForProposal(order, f.referenceNo)) return { order, refusal: { status: 409, code: 'CONFLICT', note: 'orderId is for another referenceNo' } };
   } else {
     const all = ordersForProposal(f.referenceNo);
     order = all.find((o) => o.status === GALAXY_PAYMENT_STATUS.CHARGED) || all[0] || null;
     if (!order) return { order: null, refusal: { status: 404, code: 'NOT_FOUND', note: 'no order for this referenceNo on this server' } };
   }
-  if (f.refId && order.refId && f.refId !== order.refId) {
+  if (f.refId && order.refId && f.refId !== order.refId && f.refId !== order.collection?.refId) {
     return { order, refusal: { status: 409, code: 'CONFLICT', note: 'refId is not this order\'s' } };
   }
   const recorded = order.policy?.policyNumber;
@@ -1074,7 +1095,126 @@ export async function replayStoredCallback(orderId, captureFile, { apply = false
   logger.info('payment callback replayed', { orderId, captureFile, appliedAs: decision.setsStatus });
   // Awaited so a command-line run does not exit before My Policies is told (observe never throws).
   await observe({ apiName: GALAXY_RESULT, responsePayload: { orderId: order.orderId, status: decision.setsStatus } });
+  // As after a live callback; awaited for the same reason. Never throws.
+  if (paidByCollection(decision, opened.fields)) await attachCollection(orderId, { trigger: 'callback' });
   return { ...result, outcome: 'applied', orderStatus: updated.status };
+}
+
+// ── Collection: the payment attached to the proposal GHI convert ───────────
+//
+// galaxyCollection.service.js explains why and what is sent. Here: when, and
+// what the order records, as `order.collection` (never an event: the events
+// stay GHI's results, and the order's last event is still GHI's callback):
+//
+//   { status: 'sending',  trigger, applicationNumber, startDate, endDate,
+//                         collectionRefNo, collectionAmount, collectionDateTime, startedAt, attempts }
+//   { status: 'attached', … + proposalNumber, refId, partyCode, policyStatus,
+//                         collectionNumber, voucherNumber, receiptAmount, premium,
+//                         requestUID, attachedAt, note? }
+//   { status: 'failed',   … + errorCode, ghiStatusCode, errorDesc, requestUID,
+//                         httpStatus, retryable, failedAt }
+//   { status: 'not_sent', note, at }   nothing was sent, and why
+//
+// Automatically once, right after GHI's Collection callback marked the order
+// paid (or a replay of it). Again only by hand: scripts/galaxy-attach-collection.js.
+
+const attaching = new Map();
+
+/** Writes `change(order)` over the order as it is on disk now (read and write with no await between). */
+function updateOrder(orderId, change) {
+  const order = getOrder(orderId);
+  return order ? saveOrder(change(order)) : null;
+}
+
+/**
+ * Attaches the payment of a paid order to its proposal: one send at a time per
+ * order, at most once automatically. Never throws.
+ *
+ * @param {{ trigger?: 'callback'|'manual', send?: boolean, defer?: boolean, now?: number }} options
+ *   send   false = dry run: plan only, write nothing (the script's default)
+ *   defer  wait for the next turn first (the callback's answer goes out before)
+ * @returns {Promise<{ orderId, outcome: 'refused'|'not sent'|'would not send'|'would send'|'attached'|'failed',
+ *                     note?, plan?, collection? }>}
+ */
+export function attachCollection(orderId, { trigger = 'callback', send = true, defer = false, now } = {}) {
+  if (send && attaching.has(orderId)) return attaching.get(orderId);
+  const run = (async () => {
+    if (defer) await new Promise((resolve) => { setImmediate(resolve); });
+    return attachOnce(orderId, { trigger, send, now: now ?? Date.now() });
+  })().catch((error) => {
+    logger.error(`collection: unexpected failure for order ${orderId}: ${error.message}`);
+    return { orderId, outcome: 'failed', note: 'unexpected failure' };
+  });
+  if (!send) return run;
+  attaching.set(orderId, run);
+  return run.finally(() => attaching.delete(orderId));
+}
+
+/** Resolves once any attach running for the order has finished (tests, scripts). */
+export const collectionSettled = (orderId) => attaching.get(orderId) || Promise.resolve();
+
+async function attachOnce(orderId, { trigger, send, now }) {
+  const order = getOrder(orderId);
+  const stored = order?.proposalNumber ? collection.readProposal(order.proposalNumber) : null;
+  const plan = collection.planCollection(order, stored, { trigger, now });
+  if (plan.refused) return { orderId, outcome: 'refused', note: plan.refused };
+  if (plan.notSent) {
+    if (!send) return { orderId, outcome: 'would not send', note: plan.notSent };
+    const record = updateOrder(orderId, (o) => ({ ...o, collection: { status: 'not_sent', note: plan.notSent, at: new Date(now).toISOString() } }));
+    logger.warn(`collection not sent: ${plan.notSent}`, { orderId, proposalNumber: order.proposalNumber });
+    return { orderId, outcome: 'not sent', note: plan.notSent, collection: record?.collection };
+  }
+  const base = {
+    trigger,
+    applicationNumber: plan.applicationNumber,
+    startDate: plan.startDate,
+    endDate: plan.endDate,
+    collectionRefNo: plan.orderId,
+    collectionAmount: plan.amount,
+    collectionDateTime: plan.dateTime,
+  };
+  if (!send) return { orderId, outcome: 'would send', plan: { ...base, body: plan.body } };
+
+  const attempts = (order.collection?.attempts || 0) + 1;
+  updateOrder(orderId, (o) => ({ ...o, collection: { status: 'sending', ...base, startedAt: new Date(now).toISOString(), attempts } }));
+  logger.info('collection: sending the proposal with the payment to GHI', { orderId, proposalNumber: order.proposalNumber, attempt: attempts });
+
+  const sent = await collection.sendCollectionProposal(plan);
+  const at = new Date().toISOString();
+  if (sent.attached) {
+    const a = sent.answer;
+    const receiptDiffers = a.receiptAmount !== null && Number(a.receiptAmount) !== Number(plan.amount);
+    const note = [sent.note, receiptDiffers ? `GHI's receipt amount ${a.receiptAmount} is not ${plan.amount}` : null].filter(Boolean).join('; ') || null;
+    const record = updateOrder(orderId, (o) => ({
+      ...o,
+      collection: {
+        status: 'attached', ...base, startedAt: o.collection?.startedAt || null, attempts,
+        proposalNumber: a.proposalNumber, refId: a.refId, partyCode: a.partyCode, policyStatus: a.policyStatus,
+        collectionNumber: a.collectionNumber, voucherNumber: a.voucherNumber, receiptAmount: a.receiptAmount, premium: a.premium,
+        requestUID: sent.requestUID, attachedAt: at, ...(note ? { note } : {}),
+      },
+    }));
+    collection.forgetProposal(order.proposalNumber);
+    (note ? logger.warn : logger.info)('collection attached: GHI convert the new proposal', {
+      orderId, proposalNumber: order.proposalNumber, collectionProposal: a.proposalNumber,
+      collectionNumber: a.collectionNumber, requestUID: sent.requestUID, ...(note ? { note } : {}),
+    });
+    return { orderId, outcome: 'attached', collection: record?.collection };
+  }
+  const f = sent.failure;
+  const record = updateOrder(orderId, (o) => ({
+    ...o,
+    collection: {
+      status: 'failed', ...base, startedAt: o.collection?.startedAt || null, attempts,
+      errorCode: f.code, ghiStatusCode: f.ghiStatusCode, errorDesc: f.errorDesc, requestUID: f.requestUID,
+      httpStatus: f.httpStatus, retryable: f.retryable, failedAt: at,
+    },
+  }));
+  logger.error('collection NOT attached: GHI refused the proposal with the payment (send it again by hand once the cause is known)', {
+    orderId, proposalNumber: order.proposalNumber, errorCode: f.code, ghiStatusCode: f.ghiStatusCode,
+    errorDesc: f.errorDesc, requestUID: f.requestUID, retryable: f.retryable,
+  });
+  return { orderId, outcome: 'failed', note: f.errorDesc, collection: record?.collection };
 }
 
 /** Rupees from the paise createOrder was sent (our own amount: its unit is known). */
@@ -1109,6 +1249,22 @@ function policyOf(order) {
 }
 
 /**
+ * The order's payment attached to a proposal (attachCollection), for the status:
+ * ids and dates only. Null until the order was paid and its attach ran.
+ */
+function collectionOf(order) {
+  const c = order.collection;
+  if (!c || typeof c.status !== 'string') return null;
+  return {
+    status: c.status,
+    proposalNumber: c.proposalNumber || null,
+    startDate: c.startDate || null,
+    endDate: c.endDate || null,
+    at: c.attachedAt || c.failedAt || c.at || c.startedAt || null,
+  };
+}
+
+/**
  * What the SPA's /galaxy-return page may read: the order's state, no personal
  * data. Null for an unknown order. `status` is CREATED until a verified result
  * (the token-authenticated callback, or a decrypted envelope) sets GHI's own.
@@ -1116,6 +1272,9 @@ function policyOf(order) {
  *   amount          the amount the order was created for, in rupees (ours)
  *   payment         the result that set `status`, as GHI sent it (null until one did);
  *                   via "replay" when it was applied later from the stored callback
+ *   collection      null until the paid order's payment was attached to a proposal:
+ *                   { status: attached | failed | not_sent | sending, proposalNumber
+ *                   (the one GHI convert), startDate, endDate, at } (see collectionOf)
  *   policy          null until GHI's policy callback recorded one (see policyOf)
  *   lastEventAt     the last callback (payment or policy) or redirect seen for the order
  *   lastCallbackAt  the last payment callback seen for it (applied or not)
@@ -1130,6 +1289,7 @@ export function paymentStatus(orderId) {
     status: order.status,
     amount: rupeesOf(order.amountPaise),
     payment: order.payment || null,
+    collection: collectionOf(order),
     policy: policyOf(order),
     createdAt: order.createdAt || null,
     expireDateTime: order.expireDateTime || null,

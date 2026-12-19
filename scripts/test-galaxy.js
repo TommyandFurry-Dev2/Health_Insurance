@@ -1112,13 +1112,13 @@ await test('status of something that is not an order reference → 400 INVALID_O
   }
 });
 
-await test('status of a new order: CREATED, our amount in rupees, no payment, no policy, no events', async () => {
+await test('status of a new order: CREATED, our amount in rupees, no payment, no collection, no policy, no events', async () => {
   const id = await newOrder();
   const r = await call('GET', `/galaxy-health/payment/status/${id}`);
   eq([r.status, r.json.ok, r.json.operation], [200, true, 'paymentStatus'], 'envelope');
   const s = r.json.data;
-  eq(Object.keys(s).sort(), ['amount', 'createdAt', 'expireDateTime', 'lastCallbackAt', 'lastEventAt', 'orderId', 'payment', 'policy', 'proposalNumber', 'status'], 'fields');
-  eq([s.orderId, s.status, s.amount, s.payment, s.policy, s.lastEventAt, s.lastCallbackAt, s.expireDateTime], [id, 'CREATED', 4055, null, null, null, null, '2026-11-26 10:00:00'], 'values');
+  eq(Object.keys(s).sort(), ['amount', 'collection', 'createdAt', 'expireDateTime', 'lastCallbackAt', 'lastEventAt', 'orderId', 'payment', 'policy', 'proposalNumber', 'status'], 'fields');
+  eq([s.orderId, s.status, s.amount, s.payment, s.collection, s.policy, s.lastEventAt, s.lastCallbackAt, s.expireDateTime], [id, 'CREATED', 4055, null, null, null, null, null, '2026-11-26 10:00:00'], 'values');
   assert(s.proposalNumber && !Number.isNaN(Date.parse(s.createdAt)), 'proposal number and createdAt');
 });
 
@@ -1695,6 +1695,334 @@ await test('My Policies: the policy number is sent as "issued" under the order i
     handlers.delete('/my-policies-intake');
     fs.rmSync(MP_DIR, { recursive: true, force: true });
   }
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+heading('S. The payment attached to the proposal (collection), after GHI\'s callback');
+
+const collectionSvc = await import('../src/services/galaxyCollection.service.js');
+
+// The website's saveFullProposal (src/services/health/galaxy/proposal.ts on
+// main, 18 Dec 2026), cut to the fields this change touches and the personal
+// ones it must not: start = the proposal's own time, collectionFlag N.
+const SITE_PROPOSAL = {
+  refId: '', flag: 'C', productCode: 'GALMARVEL', policyBranch: '33501', policyTermUnit: 'G',
+  policyInceptionDate: '2026-12-09', premiumFrequency: 'B', proposalNumber: '', policyNumber: '',
+  policyExpiryDate: '2027-12-08', policyTerm: '1Y', tVCTypeOfActionFlag: 'ACCEPT', collectionFlag: 'N',
+  basicdetailAttribute: [{
+    partyLinks: 'I', applicableSumInsured: '500000', title: 'Ms.', policyHolderFirstName: 'Asha', policyholderLastName2: 'Rao',
+    fullName: 'Asha Rao', policyholderDateOfBirth: '1992-04-15', applicationNumberEntry1: '17975000000001234', typeOfBusiness: 'NB',
+    expectedPolicyStartDate: '2026-12-09', policyEffectiveTime: '15:20:41', policyExpiryDate: '2027-12-08', policyExpiryTime: '23:59:59',
+    mobileNumber: PERSON.mobile, emailId: PERSON.email, producerCode: 'GHI00000001', sourceCode: 'SLLRPORT', hniCustomer: 'N',
+  }],
+  relations: [{
+    role: 'POLICY-HOL',
+    party: {
+      indvOrOrg: 'I', partyCode: '', firstName: 'Asha', lastName: 'Rao', createOrUpdateFlag: 'C', dateOfBirth: '1992-04-15', effectiveDate: '2026-12-09',
+      contactDetails: [{ typeOfContact: 'Permanent', addressLine1: '12 Test Street', pinCode: '411018', mobileNumber: PERSON.mobile, email1: PERSON.email }],
+      partyDetails: [{ panNo: PERSON.pan, fatherName: 'Test Father', bankAccountDetails: [{ ifscCode: 'HDFC0000123', bankAcNo: '1234567890' }] }],
+    },
+  }],
+  members: [{
+    riskCode: 'MEMBER', riskid: 0, riskName: 'MEMBER', inceptionDate: '2026-12-09', expiryDate: '2027-12-08',
+    party: { indvOrOrg: 'I', firstName: 'Asha', createOrUpdateFlag: 'C', effectiveDate: '2026-12-09', partyDetails: [{ panNo: PERSON.pan }] },
+    memberDetails: [{ firstName: 'Asha', dateOfBirth: '1992-04-15', age: '34', relationship: '24', mobileNumber: PERSON.mobile, nominee: [{ nomineeName: 'Ravi Rao', age: '36' }] }],
+    benefits: [{ benefitCode: 'PPN', benefitName: 'Preferred Partner Network', attributes: null }],
+  }],
+};
+
+// GHI's side: every saveFullProposal decrypted; a site proposal gets Q-SITE-n,
+// one with collectionFlag Y gets Q-COLL-n and GHI's collection record (the
+// shape of GHI's answer to the proposal they converted, 16 Dec 2026).
+const ghiProposals = [];
+const ghiProposalUids = []; // the requestUID header of each, which GHI echo in their answer
+let proposalReply = null;
+let siteSeq = 0;
+let collSeq = 0;
+const collectionSends = () => ghiProposals.filter((b) => b.collectionFlag === 'Y');
+const ghiRefusal = (status, statusCode, errorDesc) => ({
+  status, body: { statusCode, statusDescription: 'Bad Request', requestUID: ghiProposalUids.at(-1), results: [{ errorDesc }] },
+});
+const collectionAnswer = (body) => {
+  collSeq += 1;
+  return ghiReply([{
+    proposalNumber: `Q-COLL-${collSeq}`, refId: `REF-COLL-${collSeq}`, proposerPartyCode: `PHI-COLL-${collSeq}`, policyStatus: 'DRAFT',
+    collResponse: { proposalNumber: `Q-COLL-${collSeq}`, policyNumber: '', collectionNumber: `PC-26-10001-00${collSeq}`, voucherNumber: `54-26-10001-00${collSeq}`, receiptAmount: `${body.collectionPaymentDetails.collectionAmount}.0`, response: '' },
+    pemiumDetails: { premiumDetails: [{ grossPremium: '3369.0', netPremium: '3369.0' }] },
+  }]);
+};
+onGhi('/cbosgx-rpolicy/api/v2/saveFullProposal', async (entry) => {
+  const body = JSON.parse(openRequest(entry, nextGhiKeys.privateKey));
+  ghiProposals.push(body);
+  ghiProposalUids.push(entry.headers.requestuid);
+  if (proposalReply) return proposalReply(body);
+  if (body.collectionFlag === 'Y') return collectionAnswer(body);
+  siteSeq += 1;
+  return ghiReply([{ proposalNumber: `Q-SITE-${siteSeq}`, refId: `REF-SITE-${siteSeq}`, proposerPartyCode: `PHI-SITE-${siteSeq}`, policyStatus: 'DRAFT', pemiumDetails: { premiumDetails: [{ netPremium: '3369.0' }] } }]);
+});
+
+const keptFile = (no) => path.join(PAY_DIR, 'proposals', `${no}.json`);
+/** The website's journey up to payment: saveFullProposal, then createOrder for it (Rs 3,369). */
+const siteOrder = async (editBody = (b) => b) => {
+  const r = await call('POST', '/galaxy-health/saveFullProposal', editBody(structuredClone(SITE_PROPOSAL)));
+  eq(r.status, 200, `saveFullProposal ${r.text.slice(0, 200)}`);
+  const p = r.json.data[0];
+  const id = await newOrder({ txnAmount: '336900', referenceNo: p.proposalNumber, refId: p.refId, customerId: p.proposerPartyCode });
+  return { id, ref: p.proposalNumber, refId: p.refId };
+};
+/** GHI's exact UAT Collection callback for the order (paid 2026-12-09 15:22:36), then the attach it starts. */
+const payByGhi = async (id, ref, edit) => {
+  const res = await postCallback(ghiCallback(id, ref, edit));
+  const reply = await res.text();
+  await payments.collectionSettled(id);
+  return { status: res.status, reply };
+};
+/** Sorted keys: GHI read JSON by name, so the order of keys is not part of the contract. */
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
+
+await test('a proposal GHI accept is kept for its payment, as sent; one that already carries a payment is not', async () => {
+  const before = ghiProposals.length;
+  const r = await call('POST', '/galaxy-health/saveFullProposal', SITE_PROPOSAL);
+  eq([r.status, r.json.data[0].proposalNumber], [200, `Q-SITE-${siteSeq}`], 'GHI\'s answer is returned unchanged');
+  eq(canon(ghiProposals.at(-1)), canon(SITE_PROPOSAL), 'the body reached GHI as the site sent it');
+  eq(ghiProposals.length, before + 1, 'one call');
+  const kept = JSON.parse(fs.readFileSync(keptFile(`Q-SITE-${siteSeq}`), 'utf8'));
+  eq([kept.proposalNumber, kept.refId, kept.partyCode], [`Q-SITE-${siteSeq}`, `REF-SITE-${siteSeq}`, `PHI-SITE-${siteSeq}`], 'ids');
+  eq(canon(kept.body), canon(SITE_PROPOSAL), 'the body, as sent');
+  if (process.platform !== 'win32') eq(fs.statSync(keptFile(`Q-SITE-${siteSeq}`)).mode & 0o777, 0o600, 'owner-only');
+  const withPayment = await call('POST', '/galaxy-health/saveFullProposal', { ...SITE_PROPOSAL, collectionFlag: 'Y', collectionPaymentDetails: { collectionRefNo: 'X' } });
+  eq(withPayment.status, 200, 'sent');
+  assert(!fs.existsSync(keptFile(`Q-COLL-${collSeq}`)), 'a proposal with a payment is not kept');
+});
+
+let attached = null; // the paid order of the next test, for the policy callback tests
+await test('paid (GHI\'s exact Collection callback): the proposal is sent again ONCE with the payment and a next-day 00:00 start; GHI\'s new proposal is kept on the order', async () => {
+  const { id, ref, refId } = await siteOrder();
+  const sendsBefore = collectionSends().length;
+  const { status, reply } = await payByGhi(id, ref);
+  eq([status, reply], [200, '{"responseCode":"200","responseMessage":"Success"}'], 'the callback\'s reply is unchanged, byte for byte');
+  eq(collectionSends().length, sendsBefore + 1, 'one proposal with the payment');
+  const sent = collectionSends().at(-1);
+
+  // What GHI must receive, written out by hand from the request GHI converted on 16 Dec 2026.
+  const expected = structuredClone(SITE_PROPOSAL);
+  Object.assign(expected, {
+    policyInceptionDate: '2026-12-10', policyExpiryDate: '2027-12-09',
+    tVCTypeOfActionFlag: 'REJECT', collectionFlag: 'Y', roleCode: '', strCompany: 'GHI', strCountry: 'IND', strState: 'ALL',
+    strProduct: 'GALMARVEL', strProductId: '', strProductName: '', strBranchCode: '10001', issueQuoteFlag: 'Y', issueQuoteConfirmFlag: '',
+    collectionPaymentDetails: {
+      currency: 'INR', collectionRefNo: id, collectionAmount: '3369', collectionSource: 'Online PG',
+      collectionStatus: 'PENDING', collectionDateTime: '2026-12-09 15:22:36',
+    },
+  });
+  const appNo = sent.basicdetailAttribute[0].applicationNumberEntry1;
+  Object.assign(expected.basicdetailAttribute[0], {
+    expectedPolicyStartDate: '2026-12-10', policyEffectiveTime: '00:00:00', policyExpiryDate: '2027-12-09', applicationNumberEntry1: appNo,
+  });
+  expected.relations[0].party.effectiveDate = '2026-12-10';
+  Object.assign(expected.members[0], { inceptionDate: '2026-12-10', expiryDate: '2027-12-09' });
+  expected.members[0].party.effectiveDate = '2026-12-10';
+  eq(canon(sent), canon(expected), 'the request GHI received');
+  assert(/^\d{17}$/.test(appNo) && appNo !== SITE_PROPOSAL.basicdetailAttribute[0].applicationNumberEntry1, 'a new 17-digit application number');
+
+  const c = orderRec(id).collection;
+  eq([c.status, c.proposalNumber, c.refId, c.partyCode, c.collectionNumber, c.voucherNumber, c.receiptAmount, c.premium],
+    ['attached', `Q-COLL-${collSeq}`, `REF-COLL-${collSeq}`, `PHI-COLL-${collSeq}`, `PC-26-10001-00${collSeq}`, `54-26-10001-00${collSeq}`, '3369.0', 3369], 'order.collection');
+  eq([c.collectionRefNo, c.collectionAmount, c.collectionDateTime, c.startDate, c.endDate, c.applicationNumber, c.trigger, c.attempts, c.note],
+    [id, '3369', '2026-12-09 15:22:36', '2026-12-10', '2027-12-09', appNo, 'callback', 1, undefined], 'what was sent');
+  const s = await statusOf(id);
+  eq([s.status, s.proposalNumber, s.collection.status, s.collection.proposalNumber, s.collection.startDate, s.collection.endDate],
+    ['CHARGED', ref, 'attached', `Q-COLL-${collSeq}`, '2026-12-10', '2027-12-09'], 'status: paid, the first proposal, and the one GHI convert');
+  eq([s.payment.paymentType, s.payment.pgName, s.payment.bankRefNo, s.payment.datetime], ['DEBITCARD', 'GHI_UAT_BILLDESK', 'ABC123', '2026-12-09 15:22:36'], 'the payment type and gateway stay on the order (GHI\'s collection block has no such fields)');
+  const ev = orderRec(id).events.at(-1);
+  eq([ev.via, ev.status, ev.applied], ['callback', 'SUCCESS', true], 'the last event is still GHI\'s callback');
+  assert(!fs.existsSync(keptFile(ref)), 'the kept proposal is removed once attached');
+  attached = { id, ref, refId, collection: c };
+});
+
+await test('the callback is answered before GHI answer the proposal with the payment', async () => {
+  const { id, ref } = await siteOrder();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  proposalReply = async (body) => { await gate; return collectionAnswer(body); };
+  try {
+    const res = await postCallback(ghiCallback(id, ref));
+    eq([res.status, await res.text()], [200, '{"responseCode":"200","responseMessage":"Success"}'], 'answered');
+    for (let i = 0; i < 50 && orderRec(id).collection?.status !== 'sending'; i += 1) await new Promise((r) => { setTimeout(r, 10); }); // eslint-disable-line no-await-in-loop
+    eq([orderRec(id).status, orderRec(id).collection.status], ['CHARGED', 'sending'], 'paid; the proposal is still with GHI');
+    eq((await statusOf(id)).collection.status, 'sending', 'the status says so');
+  } finally {
+    release();
+    await payments.collectionSettled(id);
+    proposalReply = null;
+  }
+  eq(orderRec(id).collection.status, 'attached', 'then attached');
+});
+
+await test('duplicate callbacks (again, later, and two at once) send nothing more', async () => {
+  const sends = collectionSends().length;
+  for (let i = 0; i < 2; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    eq((await payByGhi(attached.id, attached.ref)).status, 200, 'acknowledged');
+  }
+  eq(orderRec(attached.id).events.at(-1).note, 'duplicate', 'recorded as a duplicate');
+  eq(collectionSends().length, sends, 'nothing sent for the repeats');
+  eq(orderRec(attached.id).collection.proposalNumber, attached.collection.proposalNumber, 'the attached proposal is kept');
+
+  const { id, ref } = await siteOrder();
+  const both = await Promise.all([postCallback(ghiCallback(id, ref)), postCallback(ghiCallback(id, ref))]);
+  eq(both.map((r) => r.status), [200, 200], 'both acknowledged');
+  await payments.collectionSettled(id);
+  eq(collectionSends().length, sends + 1, 'one proposal with the payment for two callbacks at once');
+  eq(orderRec(id).events.slice(-2).map((e) => e.note ?? null), [null, 'duplicate'], 'one applied, one duplicate');
+  const again = await payments.attachCollection(id, { trigger: 'manual' });
+  eq([again.outcome, collectionSends().length], ['refused', sends + 1], `a manual send after it is refused (${again.note})`);
+});
+
+await test('a failed payment sends nothing: GHI\'s failure status, an unknown Collection status, an unverified redirect', async () => {
+  const sends = collectionSends().length;
+  const failed = await siteOrder();
+  const auth = { Authorization: `Bearer ${token}` };
+  eq((await call('POST', '/galaxy-health/payment/callback', resultFor(failed.id, 'AUTHORIZATION_FAILED', { proposalNo: failed.ref }), auth)).status, 200, 'failure acknowledged');
+  await payments.collectionSettled(failed.id);
+  eq([(await statusOf(failed.id)).status, orderRec(failed.id).collection], ['AUTHORIZATION_FAILED', undefined], 'failed, no collection');
+
+  const unknown = await siteOrder();
+  await payByGhi(unknown.id, unknown.ref, (b) => b.replace('"status":"SUCCESS"', '"status":"FAILED"'));
+  eq([(await statusOf(unknown.id)).status, orderRec(unknown.id).events.at(-1).note, orderRec(unknown.id).collection], ['CREATED', 'unknown status', undefined], 'not applied, no collection');
+
+  const redirected = await siteOrder();
+  const r = await fetch(`${APP}/galaxy-health/payment/return?${new URLSearchParams(resultFor(redirected.id, 'CHARGED', { proposalNo: redirected.ref }))}`, { redirect: 'manual' });
+  eq(r.status, 303, 'the buyer is sent on');
+  await payments.collectionSettled(redirected.id);
+  eq([(await statusOf(redirected.id)).status, orderRec(redirected.id).collection], ['CREATED', undefined], 'a redirect sets nothing');
+
+  eq(collectionSends().length, sends, 'GHI received no proposal with a payment');
+  for (const o of [failed, unknown, redirected]) assert(fs.existsSync(keptFile(o.ref)), 'the proposal stays kept (the buyer may pay again)');
+});
+
+await test('GHI refuse (400): failed, with GHI\'s code, reason and requestUID; the order stays paid; a manual retry keeps the application number', async () => {
+  const { id, ref } = await siteOrder();
+  proposalReply = () => ghiRefusal(400, 'CBOSRES-4004', 'Instrument Number already present');
+  const from = logged.length;
+  try {
+    eq((await payByGhi(id, ref)).reply, '{"responseCode":"200","responseMessage":"Success"}', 'the callback is still answered as GHI expect');
+  } finally {
+    proposalReply = null;
+  }
+  const c = orderRec(id).collection;
+  eq([c.status, c.errorCode, c.ghiStatusCode, c.errorDesc, c.requestUID, c.httpStatus, c.retryable],
+    ['failed', 'UPSTREAM_ERROR', 'CBOSRES-4004', 'Instrument Number already present', ghiProposalUids.at(-1), 400, false], 'order.collection');
+  assert(/^2522-/.test(c.requestUID), 'GHI\'s requestUID (our channel\'s, echoed by GHI)');
+  eq([orderRec(id).status, (await statusOf(id)).collection.status], ['CHARGED', 'failed'], 'paid; the status shows the failure');
+  assert(fs.existsSync(keptFile(ref)), 'the proposal stays kept for a retry');
+  assert(logged.slice(from).some((l) => l.includes('collection NOT attached') && l.includes(c.requestUID)), 'logged as an error with GHI\'s requestUID');
+
+  // By hand once the cause is fixed: GHI already hold that application number → the
+  // first proposal is named and recorded, nothing new is created.
+  const firstAppNo = c.applicationNumber;
+  proposalReply = (body) => ghiRefusal(400, 'CBOSRES-4004', `Application Number ${body.basicdetailAttribute[0].applicationNumberEntry1} already exists for proposal Q-COLL-EARLIER`);
+  let r;
+  try { r = await payments.attachCollection(id, { trigger: 'manual' }); } finally { proposalReply = null; }
+  eq(collectionSends().at(-1).basicdetailAttribute[0].applicationNumberEntry1, firstAppNo, 'the retry sent the same application number');
+  const c2 = orderRec(id).collection;
+  eq([r.outcome, c2.status, c2.proposalNumber, c2.attempts, c2.trigger, c2.note], ['attached', 'attached', 'Q-COLL-EARLIER', 2, 'manual', 'GHI already had this proposal from an earlier try'], 'recorded from GHI\'s answer');
+});
+
+await test('GHI\'s 500 or no answer: failed and retryable; a manual retry attaches it', async () => {
+  const { id, ref } = await siteOrder();
+  proposalReply = () => ghiRefusal(500, 'CBOSRES-500', 'An error occurred. Please contact support with the request ID');
+  try { await payByGhi(id, ref); } finally { proposalReply = null; }
+  const c = orderRec(id).collection;
+  eq([c.status, c.ghiStatusCode, c.httpStatus, c.retryable], ['failed', 'CBOSRES-500', 500, true], 'failed, retryable');
+  const r = await payments.attachCollection(id, { trigger: 'manual' });
+  eq([r.outcome, orderRec(id).collection.status, orderRec(id).collection.attempts], ['attached', 'attached', 2], 'attached on the retry');
+  eq(collectionSends().at(-1).basicdetailAttribute[0].applicationNumberEntry1, c.applicationNumber, 'same application number');
+});
+
+await test('no kept proposal (made before this change, or elsewhere): not_sent with the reason, GHI not contacted', async () => {
+  const sends = ghiProposals.length;
+  const id = await newOrder({ txnAmount: '336900', referenceNo: 'Q-NOT-KEPT-1' });
+  await payByGhi(id, 'Q-NOT-KEPT-1');
+  const c = orderRec(id).collection;
+  eq([orderRec(id).status, c.status, c.note], ['CHARGED', 'not_sent', 'the proposal was not kept (made before this change, or on another server)'], 'recorded');
+  eq(ghiProposals.length, sends, 'nothing sent');
+});
+
+const { spawn } = await import('node:child_process');
+const reportOf = (output) => JSON.parse(output.slice(output.indexOf('{\n  "mode"')));
+const runAttach = (...args) => new Promise((resolve) => {
+  const child = spawn(process.execPath, ['scripts/galaxy-attach-collection.js', ...args], { cwd: REPO, env: { ...process.env, DOTENV_CONFIG_QUIET: 'true' } });
+  let output = '';
+  child.stdout.on('data', (d) => { output += d; });
+  child.stderr.on('data', (d) => { output += d; });
+  child.on('close', (code) => resolve({ code, output }));
+});
+
+await test('GX_COLLECTION_ATTACH off: not_sent; the script\'s dry run sends and writes nothing, --send attaches it', async () => {
+  const { id, ref } = await siteOrder();
+  config.galaxy.payment.attachCollection = false;
+  try { await payByGhi(id, ref); } finally { config.galaxy.payment.attachCollection = true; }
+  eq([orderRec(id).collection.status, orderRec(id).collection.note], ['not_sent', 'GX_COLLECTION_ATTACH is off'], 'recorded');
+
+  const sends = ghiProposals.length;
+  const orderBefore = fs.readFileSync(orderPath(id), 'utf8');
+  const dry = await runAttach('--order', id, '--json');
+  eq(dry.code, 0, dry.output.slice(0, 400));
+  const report = reportOf(dry.output);
+  eq([report.mode, report.outcome, report.plan.collectionRefNo, report.plan.collectionAmount, report.plan.startDate], ['dry run', 'would send', id, '3369', '2026-12-10'], 'dry run report');
+  eq([ghiProposals.length, fs.readFileSync(orderPath(id), 'utf8')], [sends, orderBefore], 'nothing sent, nothing written');
+  const withBody = await runAttach('--order', id, '--body');
+  assert(withBody.output.includes('collectionFlag') && !withBody.output.includes(PERSON.pan) && !withBody.output.includes(PERSON.mobile), 'the printed body is masked');
+
+  const sent = await runAttach('--order', id, '--send', '--json');
+  eq(sent.code, 0, sent.output.slice(0, 400));
+  const done = reportOf(sent.output);
+  eq([done.outcome, done.collection.status, ghiProposals.length], ['attached', 'attached', sends + 1], 'sent once and attached');
+  eq(orderRec(id).collection.trigger, 'manual', 'by hand');
+  const repeat = await runAttach('--order', id, '--send', '--json');
+  eq([reportOf(repeat.output).outcome, ghiProposals.length], ['refused', sends + 1], 'a second --send is refused');
+});
+
+await test('GHI\'s policy callback for the proposal they converted (the one with the payment) is recorded on the paid order', async () => {
+  const no = nextPolicyNo();
+  eq(await replyOf(await postPolicy({ referenceNo: attached.collection.proposalNumber, policyNo: no })), [200, { statusCode: '200', statusDescription: 'OK' }], 'by the new proposal number');
+  eq((await statusOf(attached.id)).policy.policyNumber, no, 'recorded on the order');
+
+  const { id, ref } = await siteOrder();
+  await payByGhi(id, ref);
+  const c = orderRec(id).collection;
+  const no2 = nextPolicyNo();
+  eq((await postPolicy({ referenceNo: c.proposalNumber, policyNo: no2, orderId: id, refId: c.refId })).status, 200, 'with orderId and the new proposal\'s refId');
+  eq((await statusOf(id)).policy.policyNumber, no2, 'recorded');
+
+  const other = await siteOrder();
+  await payByGhi(other.id, other.ref);
+  const no3 = nextPolicyNo();
+  eq((await postPolicy({ referenceNo: other.ref, policyNo: no3, orderId: other.id, refId: other.refId })).status, 200, 'by createOrder\'s referenceNo, as before');
+  eq((await postPolicy({ referenceNo: c.proposalNumber, policyNo: nextPolicyNo(), orderId: other.id })).status, 409, 'another order\'s new proposal is still refused');
+});
+
+await test('dates and amounts: next day 00:00 across month, year and 29 Feb; rupees as GHI\'s request', () => {
+  const p = collectionSvc.policyPeriodAfter;
+  eq(p('2026-12-18 11:42:11'), { startDate: '2026-12-19', endDate: '2027-12-18', startTime: '00:00:00' }, 'a UAT payment\'s time (18 Dec 2026)');
+  eq(p('2026-12-31 23:59:59'), { startDate: '2027-01-01', endDate: '2027-12-31', startTime: '00:00:00' }, 'new year');
+  eq(p('2028-02-28 10:00:00'), { startDate: '2028-02-29', endDate: '2029-02-28', startTime: '00:00:00' }, 'leap day');
+  eq(p('2027-02-28 00:00:00'), { startDate: '2027-03-01', endDate: '2028-02-29', startTime: '00:00:00' }, 'into a leap year');
+  eq([p('2026-02-30 10:00:00'), p('2026-12-09T15:22:36'), p('2026-12-09 24:00:00'), p(''), p(null)], [null, null, null, null, null], 'not GHI\'s format');
+  eq([collectionSvc.rupeesText('336900'), collectionSvc.rupeesText(336950), collectionSvc.rupeesText('0'), collectionSvc.rupeesText('abc')], ['3369', '3369.50', null, null], 'rupees');
+});
+
+await test('a kept proposal is removed after 7 days', () => {
+  const file = keptFile('Q-OLD-1');
+  fs.writeFileSync(file, JSON.stringify({ proposalNumber: 'Q-OLD-1', body: {} }));
+  const fresh = keptFile('Q-FRESH-1');
+  fs.writeFileSync(fresh, JSON.stringify({ proposalNumber: 'Q-FRESH-1', body: {} }));
+  const eightDaysAgo = new Date(Date.now() - 8 * 86400000);
+  fs.utimesSync(file, eightDaysAgo, eightDaysAgo);
+  collectionSvc.pruneProposals();
+  eq([fs.existsSync(file), fs.existsSync(fresh)], [false, true], 'old removed, fresh kept');
+  fs.rmSync(fresh, { force: true });
 });
 
 // ═════════════════════════════════════════════════════════════════════════════

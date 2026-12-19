@@ -71,7 +71,7 @@ GHI asked (Ragul D, 25 Nov 2026) for our redirect URL, callback URL and token AP
 - **The redirect never refuses.** Any body sends the buyer on (303). With no `/galaxy-return` page known, the buyer gets a neutral page that claims no payment outcome. That happens when the order wasn't matched and `GX_PAYMENT_FRONTEND_RETURN_URL` is unset, or isn't an allowed origin's `/galaxy-return` page.
 - `GET /galaxy-health/payment/status/:orderId` is what `/galaxy-return` reads, by GHI's order id (the page's `?ref=`). No personal data, no login.
   - 400 `INVALID_ORDER_ID`: not letters, digits, `-` or `_` (1–80 characters). 404 `NOT_FOUND`: no such order on this server.
-  - 200 `data`: `orderId`, `proposalNumber`, `status` (CREATED until a verified result, then GHI's own), `amount` (the order's own amount in rupees, from createOrder's paise), `payment` (the result that set the status, as GHI sent it, or null), `policy` (see below), `createdAt`, `expireDateTime`, `lastEventAt` (last callback, payment or policy, or redirect), `lastCallbackAt` (last payment callback).
+  - 200 `data`: `orderId`, `proposalNumber`, `status` (CREATED until a verified result, then GHI's own), `amount` (the order's own amount in rupees, from createOrder's paise), `payment` (the result that set the status, as GHI sent it, or null), `collection` (the payment attached to a proposal, [below](#the-payment-attached-to-the-proposal-collection), or null), `policy` (see below), `createdAt`, `expireDateTime`, `lastEventAt` (last callback, payment or policy, or redirect), `lastCallbackAt` (last payment callback).
   - `policy` is null until GHI's policy callback records one on the order ([Policy number](#policy-number-ghis-policy-callback)), then `{policyNumber, startDate, endDate, receivedAt}`. GHI's callback carries no dates, so `startDate` / `endDate` are null. It is never derived from the payment. Until it comes, a CHARGED order is "paid, policy issuance pending", and My Policies holds it as paid without sending it (it lists only policies with a number). The SPA's `/galaxy-return` page shows the policy as issued once `status` is CHARGED and `policy.policyNumber` is set.
 ### GHI's callback, as sent (UAT, 7–9 Dec 2026)
 
@@ -112,6 +112,51 @@ node scripts/galaxy-reapply-callbacks.js --order <orderId> --apply
 
 Other options: `--store <dir>` uses another payment store (default `GX_PAYMENT_STORE_DIR`, else `data/galaxy-payments`), and `--json` prints the report as JSON. Exit 0 = ran; 2 = bad arguments.
 
+## The payment attached to the proposal (collection)
+
+GHI convert a proposal to a policy only when the proposal carries its payment (`collectionFlag` "Y" and `collectionPaymentDetails`), and only when the payment is earlier than the policy start (Ragul D, GHI, 16 Dec 2026). Online, the first proposal can't carry it: createOrder needs that proposal's number, and the payment's reference (the order id) exists only after createOrder. GHI's update (`flag` "U") answered CBOSRES-500 to every spec-shaped try (7 tries, 16 Dec 2026). What GHI accepted **and converted** is a new `flag` "C" proposal with the payment (a UAT proposal sent by hand on 16 Dec 2026, issued as a policy the same day). So the service does exactly that (`src/services/galaxyCollection.service.js`):
+
+1. **Every new proposal GHI accept is kept**, as it was sent, in `data/galaxy-payments/proposals/<proposal number>.json` (git-ignored, written owner-only: it is a person's KYC). Not kept: one with `flag` other than "C" or already `collectionFlag` "Y". Removed once its payment is attached, and after 7 days in any case (GHI accept a policy start at most 7 days away).
+2. **When GHI's Collection callback marks the order paid** (the same checks as above: our order id, the proposal number, the amount in paise, INR), and only then, the service sends the kept proposal again, once, after the callback is answered. Changes to the kept body:
+
+   | Field | Value | Source |
+   |---|---|---|
+   | `flag`, `refId`, `proposalNumber`, `policyNumber` | "C", "", "", "" | a new proposal |
+   | `collectionFlag` | "Y" | spec: "If collectionPaymentDetails are provided Y" |
+   | `collectionPaymentDetails.collectionRefNo` | our createOrder order id | GHI's request of 15 Dec 2026 |
+   | `.collectionAmount` | the order's amount in rupees: "3369" ("3369.50" with paise) | GHI's request ("6713"); the amount GHI's callback confirmed in paise |
+   | `.collectionDateTime` | GHI's callback `paymentDate`, as sent ("2026-12-18 11:42:11", IST) | spec: YYYY-MM-DD HH24:MI:SS |
+   | `.currency`, `.collectionSource`, `.collectionStatus` | "INR", "Online PG", "PENDING" | the spec's sample and GHI's request |
+   | `tVCTypeOfActionFlag`, `issueQuoteFlag`, `issueQuoteConfirmFlag`, `roleCode` | "REJECT", "Y", "", "" | GHI's request |
+   | `strCompany`, `strCountry`, `strState`, `strProduct`, `strProductId`, `strProductName`, `strBranchCode` | "GHI", "IND", "ALL", the body's `productCode`, "", "", "10001" | GHI's request |
+   | `basicdetailAttribute[].applicationNumberEntry1` | a new 17-digit number (kept for retries) | GHI refuse one already used |
+   | policy start: `policyInceptionDate`, `expectedPolicyStartDate`, `members[].inceptionDate`, each party's `effectiveDate` | the day after the payment (IST) | the payment must come first |
+   | `policyEffectiveTime` | "00:00:00" | |
+   | policy end: `policyExpiryDate` (both), `members[].expiryDate` | start + 1 year − 1 day | as the site |
+
+   Nothing personal changes. GHI's collection block has no field for the payment type or gateway: `paymentType` ("DEBITCARD"), `pgName` ("GHI_UAT_BILLDESK") and `bankReferenceNo` stay on the order's `payment`.
+3. **GHI's answer is recorded on the order** as `collection` (never as an event: the order's last event stays GHI's callback):
+   - `attached`: GHI's new proposal number (the one GHI convert), its `refId`, party code, `collectionNumber`, `voucherNumber`, `receiptAmount`, premium, `requestUID`, and what was sent (application number, dates, collection values). A receipt amount other than ours is kept as a `note` and logged as a warning.
+   - `failed`: GHI's `ghiStatusCode`, `errorDesc`, `requestUID`, `httpStatus`, and `retryable` (no answer, no key today, or GHI's 5xx). Logged as an error. The kept proposal stays for a retry.
+   - `not_sent` with a `note`: no kept proposal (made before this change, or on another server), `GX_COLLECTION_ATTACH` off, a payment not confirmed by the Collection callback, or a payment time not in GHI's format.
+   - `sending` while GHI answer.
+
+   The status (`GET …/payment/status/:orderId`) shows `collection: {status, proposalNumber, startDate, endDate, at}`, null until then.
+4. **Once only.** Automatically once per order, right after the callback that marked it paid (a replay of one too). A repeated callback is a `duplicate` and sends nothing; two at once send one. A retry is by hand only, and keeps the first try's application number: if that try did reach GHI, GHI answer "Application Number … already exists for proposal Q…", and that proposal is recorded as attached instead of a second one being made.
+5. **The proposal number changes.** The order (and GHI's payment) still name the first proposal; GHI issue the policy on the second. The policy callback matches either (below).
+
+`GX_COLLECTION_ATTACH` (default true) turns the automatic send off: paid orders then say `not_sent: GX_COLLECTION_ATTACH is off`.
+
+### Sending it by hand
+
+```sh
+node scripts/galaxy-attach-collection.js --order <orderId>          # dry run: what would be sent; GHI not contacted, nothing written
+node scripts/galaxy-attach-collection.js --order <orderId> --body   # the same, with the whole request (personal data masked)
+node scripts/galaxy-attach-collection.js --order <orderId> --send   # ONE saveFullProposal to GHI (a real proposal)
+```
+
+For an order whose `collection` is `not_sent` or `failed`, or a send that never finished (10 minutes). It refuses an order not CHARGED or already attached. Options: `--store <dir>`, `--json`. Run it from the app folder as the service's user.
+
 ## Policy number (GHI's policy callback)
 
 GHI's "Proposal Consumer Callback" spec (DRAFT, received 14 Dec 2026): once a paid proposal is converted to a policy, GHI call us with the policy number. On UAT GHI convert proposals by hand (GHI mail, 12 Dec 2026), so the callback comes whenever they do.
@@ -127,6 +172,7 @@ GHI's "Proposal Consumer Callback" spec (DRAFT, received 14 Dec 2026): once a pa
   - With `orderId`: that order, which must be for `referenceNo`.
   - Without it: the proposal's CHARGED order (the newest), else its newest order.
   - `refId`, when both sides have one, must be the order's.
+  - "For `referenceNo`" and "the order's `refId`" mean the proposal the order was created for (createOrder's `referenceNo`, as GHI's spec says) **or** the proposal its payment was attached to (`collection.proposalNumber` / `collection.refId`, the one GHI convert).
 - **What it does.** Captures the request first, like the payment callback (`…-policy-….json` in `captures/`). Then it records `policy` on the order and an event (`via: "policy-callback"`), and sends the policy to My Policies as issued (`GALAXY_POLICY_ISSUED`, under the order id, with the buyer from createOrder). A policy for an order not marked paid is still recorded, because GHI issued it, and is logged as a warning: check the payment with GHI.
 - **Once recorded it is kept.** The same number again is a `duplicate` (200, nothing changes, not sent again). A different number for that order is refused (409) and logged, for a person to check with GHI.
 - **The answers**, all in GHI's shape `{statusCode, statusDescription, errorCode, reference}`. `statusCode` is the HTTP status as a string; `reference` is the capture's name.
@@ -209,3 +255,4 @@ It is information only: nothing is refused on it.
    - whether GHI retry a policy callback that doesn't get a 200 (404 / 409), and how often;
    - whether a policy's start and end dates, or the policy PDF (`searchDocument` / `downloadDocument`), can be had once it is issued.
 7. Whether `amount` is always in paise. On the Collection callback it was paise on every UAT payment (336900 for ₹3,369) and is now checked against the order. On the spec-format result (the redirect) the unit is unknown, so it's shown as received and not compared.
+8. **The payment on the proposal.** The service sends a second proposal (flag C) with the payment, as GHI's own request of 15 Dec 2026 and the UAT proposal they converted on 16 Dec 2026. Still to confirm with GHI: that this is how every online sale should reach them (and that the first proposal, without payment, may stay a DRAFT); or the update request (flag U) they support instead, which answered CBOSRES-500 to us.
